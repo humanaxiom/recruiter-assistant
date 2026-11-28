@@ -49,6 +49,9 @@ x-opt-in: &opt_in
 networks:
   sfu-telemetry:
     external: true
+    # One zone per box: the standard name. On a host several zones share (the
+    # lab), the zone's own network, e.g. sfu-telemetry-sfu-dc-sim.
+    name: ${SFU_TELEMETRY_NETWORK:-sfu-telemetry}
 
 services:
   api:
