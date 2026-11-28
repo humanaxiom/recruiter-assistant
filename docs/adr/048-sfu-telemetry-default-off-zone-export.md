@@ -92,7 +92,8 @@ is the pilot.
 ## Consequences
 
 - **Egress carve-out #2, stated per `CLAUDE.md` §Stack.**
-  - **Flag:** `TELEMETRY_EXPORT`, default `off`.
+  - **Flag:** `SFU_TELEMETRY_EXPORT`, default `off` (see the amendment below for
+    the setting names).
   - **Destination:** one operator-set collector endpoint, which must sit inside the
     same trust zone as this box (same host or same tailnet). It is never a vendor.
   - **What crosses:** metadata only, per Decision 4. No candidate data, résumé,
@@ -115,3 +116,27 @@ is the pilot.
   the path with a session-only overlay.) Also not done: an audit hash chain
   at source (the ledger chains on ingestion), a SHA-256 pin for the vendored
   wheel, and a model gateway.
+
+## Amendment 2026-11-28: the SFU Telemetry Contract
+
+The shared library became one implementation of a language-neutral contract,
+the SFU Telemetry Contract (STC 1.0, `sfu-aria/sfu-observability`, `contract/`).
+The stack that receives telemetry moved to `sfu-aria/sfu-observability-stack`.
+What changes here:
+
+- **Setting names are the contract's (§3), not this product's:**
+  `SFU_TELEMETRY_EXPORT`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `SFU_ZONE`,
+  `SFU_ENVIRONMENT`, `SFU_SERVICE_VERSION`, `SFU_OTLP_TOKEN_FILE`. The old
+  `TELEMETRY_*` names still work as a **deprecated fallback** (pydantic-settings
+  also reads a field's own name), so the pilot box's `.env` keeps behaving as
+  it did; the contract's name wins when both are set. Remove the old names from
+  `.env` files when touching them.
+- **Export stays off until both the endpoint and the zone are set** (contract
+  §1.2); there is no default endpoint any more.
+- **An intake that requires a token** gets it from `SFU_OTLP_TOKEN_FILE`, sent
+  as a bearer token (library 0.1.2). The token never goes in the environment.
+- **Conformance is tested:** `tests/unit/test_telemetry_contract.py` checks the
+  resource attributes and log lines this product would send with the
+  contract's own checker (a pinned copy in `tests/contract/`).
+- Data class `S` and content level `minimal` stay fixed in `src/telemetry.py`.
+
