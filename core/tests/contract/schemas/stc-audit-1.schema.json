@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stc-audit-1.schema.json",
+  "title": "stc-audit/1: one business audit event (who did what to which record)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "event_id", "source", "source_seq", "occurred_at", "product", "service", "zone",
+               "actor", "action", "subject", "data_class", "context", "details", "trace_id", "prev_hash", "row_hash"],
+  "properties": {
+    "schema_version": {"const": "stc-audit/1"},
+    "event_id": {"type": "string", "minLength": 1},
+    "source": {"type": "string", "minLength": 1},
+    "source_seq": {"type": "integer", "minimum": 1},
+    "occurred_at": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?(Z|[+-]\\d{2}:\\d{2})$"},
+    "product": {"type": "string", "minLength": 1},
+    "service": {"type": "string", "minLength": 1},
+    "zone": {"type": "string", "minLength": 1},
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {"type": "string", "enum": ["user", "service", "agent", "system"]},
+        "pseudo_id": {"type": ["string", "null"], "description": "keyed HMAC pseudonym, never the raw id"},
+        "role": {"type": ["string", "null"]},
+        "agent_run_id": {"type": ["string", "null"]}
+      }
+    },
+    "action": {"type": "string", "pattern": "^[a-z0-9_]{1,32}(\\.[a-z0-9_]{1,32}){0,5}$"},
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {"type": {"type": "string", "minLength": 1}, "id": {"type": ["string", "null"]}}
+    },
+    "data_class": {"type": "string", "enum": ["P", "I", "S", "R"]},
+    "context": {"type": "object"},
+    "details": {"type": "object", "description": "allowlisted keys only; kept locally, never exported"},
+    "trace_id": {"type": ["string", "null"], "pattern": "^[0-9a-f]{32}$"},
+    "prev_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "row_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}
