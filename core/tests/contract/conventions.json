@@ -1,0 +1,123 @@
+{
+  "stc_version": "1.0",
+  "environments": [
+    "dev",
+    "test",
+    "pilot",
+    "prod"
+  ],
+  "resource_attributes": {
+    "service.name": {
+      "required": true,
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "service.namespace": {
+      "required": true,
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+    },
+    "service.version": {
+      "required": true,
+      "pattern": "^[A-Za-z0-9._+-]{1,64}$"
+    },
+    "deployment.environment.name": {
+      "required": true,
+      "enum": [
+        "dev",
+        "test",
+        "pilot",
+        "prod"
+      ]
+    },
+    "sfu.product": {
+      "required": true,
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "sfu.zone": {
+      "required": true,
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "sfu.data_class.max": {
+      "required": true,
+      "values": "classification"
+    },
+    "sfu.content_level": {
+      "required": false,
+      "enum": [
+        "minimal",
+        "standard",
+        "debug"
+      ]
+    },
+    "sfu.stc.version": {
+      "required": false,
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "vcs.repository.url.full": {
+      "required": false
+    },
+    "vcs.ref.head.revision": {
+      "required": false,
+      "pattern": "^[0-9a-f]{7,40}$"
+    }
+  },
+  "record_attributes": {
+    "sfu.data_class": {
+      "default": "sfu.data_class.max",
+      "values": "classification"
+    },
+    "event.name": {
+      "recommended_on_logs": true,
+      "pattern": "^[a-z0-9_]{1,32}(\\.[a-z0-9_]{1,32}){0,5}$"
+    }
+  },
+  "event_names": {
+    "agent.action": "an agent or human recorded an action on a plan item",
+    "agent.gate": "a workflow gate result",
+    "agent.run.start": "an agent run started",
+    "agent.run.end": "an agent run ended",
+    "agent.escalation": "an iteration cap was reached and the work was escalated",
+    "policy.decision": "a policy point allowed or denied an action",
+    "egress.allowed": "a sandbox allowed an outbound connection",
+    "egress.refused": "a sandbox refused an outbound connection",
+    "data_class.refused": "work was refused because of its data class",
+    "hitl.decision": "a human reviewer decided on a subject"
+  },
+  "gate_statuses": [
+    "pass",
+    "fail",
+    "blocked",
+    "changes_requested",
+    "skipped",
+    "escalated",
+    "in_progress"
+  ],
+  "forbidden_attribute_keys": "(?i)^(enduser\\.id|user|usr|email|e-mail|mail|userid|user_id|username|login|password|passwd|secret|token|api[_-]?key|authorization|cookie|phone|client\\.address)([._-].*)?$",
+  "forbidden_value_patterns": {
+    "email": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
+    "bearer_token": "(?i)bearer\\s+[A-Za-z0-9._~+/=-]{16,}"
+  },
+  "reserved_metric_names": "(?i)^sfu[^a-z0-9]+(central|control)([^a-z0-9]|$)",
+  "event_export": {
+    "stc-agent/1": {
+      "event.name": "event.name",
+      "sfu.run.id": "run_id",
+      "sfu.plan_item": "plan_item",
+      "sfu.agent.role": "role",
+      "sfu.gate.name": "gate.name",
+      "sfu.gate.status": "gate.status",
+      "sfu.event.seq": "seq",
+      "sfu.event.row_hash": "row_hash",
+      "vcs.ref.head.revision": "git.head"
+    },
+    "stc-audit/1": {
+      "event.name": "action",
+      "sfu.audit.source": "source",
+      "sfu.audit.source_seq": "source_seq",
+      "sfu.audit.actor.kind": "actor.kind",
+      "sfu.audit.subject.type": "subject.type",
+      "sfu.data_class": "data_class",
+      "sfu.event.row_hash": "row_hash"
+    }
+  },
+  "classification": "classification/classification.csv"
+}

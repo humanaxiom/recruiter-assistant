@@ -1,0 +1,6 @@
+97df1684fff0d4bdb500efea2daa9458b775fa363fb4eb110e26e865e03b752c  ./classification/classification.csv
+888e3c82f426ddcf9d94543f8b17a1f3dca0b77c42ec902fbdf6b30f66333380  ./conformance/stc_check.py
+6cda4bb4cba2075ca099d7612c51eba38a73a492720b5cdcce1a92bc5e43dbf8  ./conventions.json
+62f31df604cb355ec2f21fe60026b7464aa3d069428cb05851bbad8c6981b474  ./schemas/stc-agent-1.schema.json
+2f1e457b2c4758d522cccfb89bc3681d048b8527daa7275863f9f492bcd748d5  ./schemas/stc-audit-1.schema.json
+98baa3076d9485bcf7cd7ca7aff525df24f2ee2a4c6bbb47e62eb580b9a0c730  ./schemas/stc-log-1.schema.json

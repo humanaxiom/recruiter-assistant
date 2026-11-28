@@ -12,6 +12,7 @@ contracts that other modules assert against:
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings
@@ -406,7 +407,45 @@ class Settings(BaseSettings):
     # behaviour exactly.
     git_sha: str | None = None
 
-    model_config = {"env_file": ".env", "extra": "ignore"}
+    # ── Telemetry (ADR-048: the shared SFU telemetry library) ────────────────
+    # Logs are JSON on stdout in every process (``log_format=text`` for a human
+    # at a terminal) and carry the request's ``trace_id``. EXPORT is a separate
+    # switch and DEFAULTS OFF: a fresh checkout, a CI run, the test suite and an
+    # airgapped deploy never open a telemetry socket. When an operator sets
+    # ``SFU_TELEMETRY_EXPORT=otlp``, spans and metrics go to
+    # ``OTEL_EXPORTER_OTLP_ENDPOINT`` — the unit's intake in the same zone,
+    # never a vendor. What is exported is metadata only: there is deliberately
+    # NO setting for the data class or the content level; ``src.telemetry``
+    # fixes them at ``S`` / ``minimal`` so candidate data cannot be configured
+    # into telemetry.
+    #
+    # The environment variable names are the SFU Telemetry Contract's (§3), not
+    # this product's own: an operator configures every SFU product the same way.
+    # Export also stays off until both an endpoint and a zone are set
+    # (``src.telemetry``). The intake's bearer token is read from a file.
+    telemetry_export: Literal["off", "otlp", "console"] = Field(
+        default="off", validation_alias="SFU_TELEMETRY_EXPORT"
+    )
+    telemetry_otlp_endpoint: str = Field(
+        default="", validation_alias="OTEL_EXPORTER_OTLP_ENDPOINT"
+    )
+    telemetry_otlp_token_file: str = Field(
+        default="", validation_alias="SFU_OTLP_TOKEN_FILE"
+    )
+    telemetry_environment: str = Field(
+        default="dev", validation_alias="SFU_ENVIRONMENT"
+    )
+    telemetry_zone: str = Field(default="", validation_alias="SFU_ZONE")
+    # Falls back to ``git_sha`` when empty.
+    telemetry_service_version: str = Field(
+        default="", validation_alias="SFU_SERVICE_VERSION"
+    )
+    log_format: Literal["json", "text"] = "json"
+    log_level: str = "INFO"
+
+    # populate_by_name: code and tests construct Settings(telemetry_export=...)
+    # by field name; the environment uses the contract's names (aliases).
+    model_config = {"env_file": ".env", "extra": "ignore", "populate_by_name": True}
 
     @property
     def auth_enabled(self) -> bool:

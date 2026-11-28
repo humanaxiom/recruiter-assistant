@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stc-agent-1.schema.json",
+  "title": "stc-agent/1: one agent action or gate result (one JSON Lines record)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "event_id", "ts", "event.name", "repo", "product", "plan_item", "run_id", "role",
+               "action", "gate", "evidence", "git", "seq", "prev_hash", "row_hash"],
+  "properties": {
+    "schema": {"const": "stc-agent/1"},
+    "event_id": {"type": "string", "pattern": "^[0-9a-f-]{36}$"},
+    "ts": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$"},
+    "event.name": {"type": "string", "pattern": "^[a-z0-9_]{1,32}(\\.[a-z0-9_]{1,32}){0,5}$"},
+    "repo": {"type": "string", "minLength": 1},
+    "product": {"type": "string", "minLength": 1},
+    "plan_item": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
+    "run_id": {"type": "string", "minLength": 1},
+    "role": {"type": "string", "enum": ["orchestrator", "analyst", "architect", "tester", "developer", "reviewer",
+                                        "security", "evaluator", "documenter", "gardener", "human"]},
+    "action": {"type": "string", "minLength": 1, "description": "free text; kept locally, never exported"},
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "status", "text"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "status": {"type": "string", "enum": ["pass", "fail", "blocked", "changes_requested", "skipped", "escalated", "in_progress"]},
+        "text": {"type": "string"}
+      }
+    },
+    "evidence": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^([0-9a-f]{64})?$"}
+      }
+    },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["branch", "head"],
+      "properties": {"branch": {"type": "string"}, "head": {"type": "string"}}
+    },
+    "seq": {"type": "integer", "minimum": 1},
+    "prev_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "row_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

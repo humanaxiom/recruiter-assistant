@@ -1,0 +1,5 @@
+code,rank,proposed_name,sfu_level,definition,examples,content_levels,debug_environments,export,cross_unit,model_use,user_ids,retention_logs_days,retention_traces_days,retention_provenance_years,status,decided_by,decided_on,notes
+P,0,Public,TBD,Published or intended for anyone,sfu.ca pages; public job postings; course catalogue; campus maps,minimal;standard;debug,dev,records,records,any,pseudonymised,TBD,TBD,TBD,proposed,,,
+I,1,Internal,TBD,Not public; low harm if disclosed,source code; harness logs; aggregate metrics; draft job descriptions without incumbents,minimal;standard;debug,dev,records,records,any,pseudonymised,TBD,TBD,TBD,proposed,,,
+S,2,Sensitive personal,TBD,Personal information under BC FIPPA; HR or student records,candidate resumes and contact details; shortlists; reviewer decisions; student questions,minimal,none,records,counts,approved_hosts,pseudonymised,TBD,TBD,TBD,proposed,,,
+R,3,Restricted,TBD,Severe harm if disclosed: health; SIN; financial account data; legal privilege; security secrets,should not exist in these products; if found it is a defect,minimal,none,counts,none,none,none,TBD,TBD,TBD,proposed,,,

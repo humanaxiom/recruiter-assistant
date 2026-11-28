@@ -1,0 +1,60 @@
+# Telemetry overlay (ADR-048): opt the APP containers into the SFU zone
+# collector and turn span/metric export on. Opt-in; the base stack exports
+# nothing and its logs are not collected.
+#
+#   docker compose -f docker-compose.yml -f compose.telemetry.yml up -d
+#   (or add it to COMPOSE_FILE in .env alongside compose.cas.yml)
+#
+# Needs a zone of the SFU observability stack (sfu-aria/sfu-observability-stack,
+# `zone/`) running on the same host: it creates the external network
+# `sfu-telemetry` and the zone collector's products receiver at
+# http://otel-collector:4318. Settings are the SFU Telemetry Contract's (§3).
+# An intake that requires a token: mount the token file into the three
+# services and set SFU_OTLP_TOKEN_FILE to its path inside the container.
+#
+# Log collection is opt-in per container: the collector ingests a line only
+# when the container has the label `sfu.telemetry: opt-in` AND its json-file
+# logging lists that label. Only api, worker and frontend opt in.
+#
+# Postgres, Neo4j and Redis are deliberately NOT in this file. Their logs can
+# carry row values (a Postgres constraint error prints the key), and putting the
+# PII-bearing database on a shared network would be a separate carve-out.
+# Shipping audit_log rows to the zone ledger needs its own decision and a
+# server-side read-only role (ADR-048, "Not done here").
+x-telemetry-env: &telemetry_env
+  SFU_TELEMETRY_EXPORT: ${SFU_TELEMETRY_EXPORT:-otlp}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+  SFU_ENVIRONMENT: ${SFU_ENVIRONMENT:-dev}
+  SFU_ZONE: ${SFU_ZONE:-dev-zone}
+  SFU_OTLP_TOKEN_FILE: ${SFU_OTLP_TOKEN_FILE:-}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+    labels: "com.docker.compose.project,com.docker.compose.service,sfu.telemetry"
+
+x-opt-in: &opt_in
+  sfu.telemetry: opt-in
+
+networks:
+  sfu-telemetry:
+    external: true
+
+services:
+  api:
+    environment: *telemetry_env
+    networks: [default, sfu-telemetry]
+    labels: *opt_in
+    logging: *logging
+  worker:
+    environment: *telemetry_env
+    networks: [default, sfu-telemetry]
+    labels: *opt_in
+    logging: *logging
+  frontend:
+    environment: *telemetry_env
+    networks: [default, sfu-telemetry]
+    labels: *opt_in
+    logging: *logging
