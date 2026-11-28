@@ -2,7 +2,7 @@
 
 ``flask --app frontend.wsgi run`` (docker-compose.yml) imports this: it is
 ``frontend.app`` plus process-wide telemetry setup (JSON logs with trace ids;
-span/metric export only when ``TELEMETRY_EXPORT`` is set). Tests import
+span/metric export only when ``SFU_TELEMETRY_EXPORT`` is set). Tests import
 ``frontend.app`` directly, so importing the app never reconfigures logging.
 """
 

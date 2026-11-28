@@ -5,9 +5,12 @@
 #   docker compose -f docker-compose.yml -f compose.telemetry.yml up -d
 #   (or add it to COMPOSE_FILE in .env alongside compose.cas.yml)
 #
-# Needs the reference stack (sfu-aria/sfu-observability, `stack/`) running on
-# the same host: it creates the external network `sfu-telemetry` and the
-# collector at http://otel-collector:4318.
+# Needs a zone of the SFU observability stack (sfu-aria/sfu-observability-stack,
+# `zone/`) running on the same host: it creates the external network
+# `sfu-telemetry` and the zone collector's products receiver at
+# http://otel-collector:4318. Settings are the SFU Telemetry Contract's (§3).
+# An intake that requires a token: mount the token file into the three
+# services and set SFU_OTLP_TOKEN_FILE to its path inside the container.
 #
 # Log collection is opt-in per container: the collector ingests a line only
 # when the container has the label `sfu.telemetry: opt-in` AND its json-file
@@ -19,10 +22,11 @@
 # Shipping audit_log rows to the zone ledger needs its own decision and a
 # server-side read-only role (ADR-048, "Not done here").
 x-telemetry-env: &telemetry_env
-  TELEMETRY_EXPORT: ${TELEMETRY_EXPORT:-otlp}
-  TELEMETRY_OTLP_ENDPOINT: ${TELEMETRY_OTLP_ENDPOINT:-http://otel-collector:4318}
-  TELEMETRY_ENVIRONMENT: ${TELEMETRY_ENVIRONMENT:-dev}
-  TELEMETRY_ZONE: ${TELEMETRY_ZONE:-dev-zone}
+  SFU_TELEMETRY_EXPORT: ${SFU_TELEMETRY_EXPORT:-otlp}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+  SFU_ENVIRONMENT: ${SFU_ENVIRONMENT:-dev}
+  SFU_ZONE: ${SFU_ZONE:-dev-zone}
+  SFU_OTLP_TOKEN_FILE: ${SFU_OTLP_TOKEN_FILE:-}
 
 x-logging: &logging
   driver: json-file
