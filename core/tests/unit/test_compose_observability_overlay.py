@@ -122,3 +122,11 @@ def test_the_lab_stub_joins_the_zone_models_network_as_recruiter_llmstub() -> No
     assert data["networks"][models]["external"] is True
     assert "MODELS" in str(data["networks"][models]["name"])
     assert nets[models]["aliases"] == ["recruiter-llmstub"]
+
+
+def test_the_telemetry_network_follows_the_zone() -> None:
+    # One zone per box joins the standard `sfu-telemetry`; a host several zones
+    # share (the lab) names each zone's network, e.g. sfu-telemetry-sfu-dc-sim.
+    net = _load("compose.telemetry.yml")["networks"]["sfu-telemetry"]
+    assert net["external"] is True
+    assert net["name"] == "${SFU_TELEMETRY_NETWORK:-sfu-telemetry}"
