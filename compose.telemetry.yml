@@ -21,11 +21,17 @@
 # PII-bearing database on a shared network would be a separate carve-out.
 # Shipping audit_log rows to the zone ledger needs its own decision and a
 # server-side read-only role (ADR-048, "Not done here").
+# Why the zone is REQUIRED and every container is labelled with it: on a host
+# several zones share, the zone that owns the host collects every unlabelled
+# container's logs. On the lab host that was aria-lab-dev, a class-I zone, so
+# recruiter's class-S logs went there. `sfu.zone` names the owning zone and
+# `sfu.data_class` declares the container's ceiling to the log agent.
+#
 x-telemetry-env: &telemetry_env
   SFU_TELEMETRY_EXPORT: ${SFU_TELEMETRY_EXPORT:-otlp}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
   SFU_ENVIRONMENT: ${SFU_ENVIRONMENT:-dev}
-  SFU_ZONE: ${SFU_ZONE:-dev-zone}
+  SFU_ZONE: ${SFU_ZONE:?set SFU_ZONE to this box's SFU zone id}
   SFU_OTLP_TOKEN_FILE: ${SFU_OTLP_TOKEN_FILE:-}
 
 x-logging: &logging
@@ -33,10 +39,12 @@ x-logging: &logging
   options:
     max-size: "10m"
     max-file: "3"
-    labels: "com.docker.compose.project,com.docker.compose.service,sfu.telemetry"
+    labels: "com.docker.compose.project,com.docker.compose.service,sfu.telemetry,sfu.zone,sfu.data_class"
 
 x-opt-in: &opt_in
   sfu.telemetry: opt-in
+  sfu.zone: ${SFU_ZONE:?set SFU_ZONE to this box's SFU zone id}
+  sfu.data_class: S
 
 networks:
   sfu-telemetry:

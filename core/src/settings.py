@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     # on a discarded reasoning trace and return empty content. The native /api/chat
     # route honours it reliably — flip this on if JSON-mode parses come back empty.
     llm_ollama_native: bool = False
+    # The zone model gateway's per-product, per-data-class key, read from a
+    # mounted file (env LLM_API_KEY_FILE). Empty = no Authorization header
+    # (direct Ollama / stub).
+    llm_api_key_file: str = ""
     # RESERVED / INERT: passed to LLMClient, read by nothing. It does NOT gate a
     # prompt-logging path, because there isn't one — no log site in the client
     # emits prompt or response bodies at any setting (only a prompt hash), and

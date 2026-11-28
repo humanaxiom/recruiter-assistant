@@ -1,0 +1,33 @@
+# Full SFU zone integration (ADR-048), on top of compose.telemetry.yml:
+#
+#   docker compose -f docker-compose.yml -f compose.telemetry.yml \
+#     -f compose.observability.yml up -d
+#
+# Two paths, nothing else:
+#
+# * Audit trail. The zone's audit-shipper reads `audit_log` with a SELECT-only
+#   role (`sfu_audit_reader`) over the zone's internal audit network. Postgres is
+#   the ONLY container that joins that network; Neo4j and Redis stay off it.
+# * Model gateway. The worker is the only process that calls a model, so it is
+#   the only one that gets the zone gateway URL and this product's class-S key
+#   (a read-only mounted file). The api and frontend never see the key.
+networks:
+  sfu-audit:
+    external: true
+    name: ${SFU_AUDIT_NETWORK:?the zone's audit network, e.g. sfu-audit-sfu-dc-sim}
+
+services:
+  postgres:
+    networks:
+      default: {}
+      sfu-audit:
+        aliases:
+          - ${SFU_AUDIT_DB_ALIAS:?the DB alias the audit-shipper connects to}
+  worker:
+    environment:
+      LLM_BASE_URL: http://model-gateway:8080/v1
+      LLM_API_KEY_FILE: /run/secrets/llm_api_key
+      # The gateway serves only the OpenAI-compatible /v1 routes.
+      LLM_OLLAMA_NATIVE: "false"
+    volumes:
+      - ${SFU_GATEWAY_KEY_FILE:?path to this product's class-S gateway key}:/run/secrets/llm_api_key:ro
