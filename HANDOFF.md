@@ -68,11 +68,10 @@ owner the same day.
 
 **Next, in the product owner's order:**
 
-1. **The job-page redesign (Option A) is BUILT on `feat/job-page-v2`.** S1–S5,
-   review and S6 (editable job details, asked for by the PO after review) are
-   done. An edited title clears `title_provisional`, so a parse never
-   overwrites it. It is awaiting **H3** (push, PR, merge), which
-   needs the product owner's consent. Contract:
+1. **The job-page redesign (Option A) is MERGED to `main` (PR #119,
+   2026-11-28).** S1–S5, review and S6 (editable job details, asked for by the
+   PO after review) are done. An edited title clears `title_provisional`, so a
+   parse never overwrites it. It is not yet deployed to the pilot. Contract:
    [S-contract.md](docs/plans/2026-11-job-page-redesign/S-contract.md); actuals
    are in README §11.
    - **Rollout:** `JOB_PAGE_V2` is off by default. A per-user preview is set by
@@ -80,9 +79,9 @@ owner the same day.
      admin toggles the column on the Users screen. With the flag off, v1 is
      byte-identical (golden test).
    - **Next:**
-     - **H3.**
-     - Deploy the merge to the pilot. The DDL adds
-       `users.job_page_v2 … DEFAULT false` on startup.
+     - Deploy `main` to the pilot (needs the PO's consent). The DDL adds
+       `users.job_page_v2 … DEFAULT false` and `audit_log.trace_id` (the
+       telemetry pilot, ADR-048, export off by default) on startup.
      - **H4:** turn the preview on for one manager.
      - The **HR demo** runs from the local stress stack (`recruiter-stress`,
        http://localhost:28500, CAS off, v2 on). Refresh it to branch HEAD and

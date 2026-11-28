@@ -48,6 +48,24 @@ SMOKE_NETWORK=recruiter-stress_default SMOKE_IMAGE=recruiter-stress-api ./script
 COMPOSE_PROJECT_NAME=recruiter-stress COMPOSE_FILE="docker-compose.yml;docker-compose.stress.yml" ./scripts/doctor.sh
 ```
 
+**Telemetry (ADR-048) on the stress stack.** The SFU observability lab (`C:\Repos\sfu-observability-stack`)
+runs on this box. Its zone is **`aria-lab-dev`**, on the external network `sfu-telemetry`. Add the overlay
+and set the zone. The overlay's default zone, `dev-zone`, makes the log agent drop every line, because the
+zone must match.
+
+```bash
+SFU_ZONE=aria-lab-dev SFU_ENVIRONMENT=dev docker compose -p recruiter-stress \
+  -f docker-compose.yml -f docker-compose.stress.yml -f compose.telemetry.yml --profile stub up -d
+```
+
+Products need no token (the product tier is unauthenticated, class S).
+- **Logs** go to zone Loki (127.0.0.1:47441, as `recruiter-api|frontend|worker`).
+- **Metrics and span metrics** go to central Prometheus (127.0.0.1:47490).
+- **Grafana:** zone at 47401, centre at 47400.
+
+A later `compose up` without the overlay silently turns export off again. The **live** stack stays off until
+ADR-048's production sign-offs are done.
+
 On the stress stack, doctor's `deploy.auth_disabled` finding is expected. The stub raises an error on
 any prompt it doesn't know, for example interview questions, and marks all evidence "met".
 

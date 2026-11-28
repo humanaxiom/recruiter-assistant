@@ -6,6 +6,9 @@ requires-python = ">=3.11"
 [tool.ruff]
 line-length = 88
 target-version = "py311"
+# tests/contract is the SFU Telemetry Contract, vendored verbatim and pinned by
+# SHA256SUMS (test_telemetry_contract.py): never reformat it, so never lint it.
+extend-exclude = ["tests/contract"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B", "ASYNC", "G004"]  # G004 (ADR-048): no f-string log messages
@@ -20,6 +23,7 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Security"]
 [tool.black]
 line-length = 88
 target-version = ["py311"]
+extend-exclude = "^/tests/contract/"  # vendored, checksum-pinned (see tool.ruff)
 
 [tool.mypy]
 strict = true
