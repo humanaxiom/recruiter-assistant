@@ -105,8 +105,8 @@ curl -s -o /dev/null -w '%{redirect_url}\n' http://localhost:29500/   # must be 
 
 **Since 2026-11-29, the live stack is in SFU zone `sfu-dc-sim`.** It has telemetry and the audit
 trail, Taleo is off (airgap posture), and the model is aria-gb10 on the LAN. The model is NOT behind
-the zone gateway: that gateway cannot reach a LAN GPU host yet. See
-[SFU-OBSERVABILITY §4](../deploy/SFU-OBSERVABILITY.md). Replace the `up` line above with:
+the zone gateway yet: sfu-dc-sim's gateway routing still sends recruiter's models to the stress
+stub. The gateway itself can reach the LAN. See [SFU-OBSERVABILITY §4](../deploy/SFU-OBSERVABILITY.md). Replace the `up` line above with:
 
 ```bash
 export SFU_ZONE=sfu-dc-sim SFU_ENVIRONMENT=pilot SFU_TELEMETRY_NETWORK=sfu-telemetry-sfu-dc-sim \

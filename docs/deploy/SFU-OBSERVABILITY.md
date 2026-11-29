@@ -168,11 +168,18 @@ What 2026-11-28 returned is in brackets.
 - **Models.** Live uses the real `gpt-oss:20b` on **aria-gb10, on the LAN**
   (`192.168.1.74`, `aria-gb10.local`). The tailnet is no longer used
   (product owner, 2026-11-28).
-  - The zone gateway cannot reach the LAN: its models network is internal,
-    and in sfu-dc-sim `gpt-oss:20b` routes to the stress stub. So until the
-    stack has a reviewed path from a zone gateway to a LAN GPU host, the live
-    worker calls aria-gb10 **directly** on the LAN.
-  - So live takes `compose.observability.yml` (audit) and leaves out
+  - The zone gateway **can** reach the LAN. It sits on the zone network,
+    which is not internal (only its `models` and `backend` networks are), and
+    the stack's `registry/egress.yaml` lists the zone's Ollama as the
+    gateway's model backend. An earlier version of this page said otherwise;
+    that was most likely written while a Docker network covered the LAN's
+    range (§5), which cut every container off from the LAN.
+  - Live still calls aria-gb10 **directly** today for a different reason:
+    sfu-dc-sim's routing (`zone/gateway/routing.sfu-dc-sim.yaml` in the
+    stack) sends `gpt-oss:20b` and `nomic-embed-text` to the stress stub. To
+    put live behind the gateway, point that routing's `recruiter-backend`
+    at aria-gb10's Ollama (a stack change), then add `compose.gateway.yml`.
+  - Until then live takes `compose.observability.yml` (audit) and leaves out
     `compose.gateway.yml`. The live command is in OPERATOR-NOTES §3.
 - **Airgap posture:** live also takes `compose.airgap.yml`, which forces
   Taleo off (product owner, 2026-11-29).
