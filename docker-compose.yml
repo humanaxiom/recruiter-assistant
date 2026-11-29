@@ -28,6 +28,9 @@ services:
       NEO4J_AUTH: neo4j/recruiterpass
       NEO4J_PLUGINS: '["apoc"]'
       NEO4J_dbms_memory_heap_max__size: 1G
+      # Neo4j sends anonymous usage data to neo4j.com by default (live debug.log,
+      # 2026-11-25). No quiet egress, and none at all on an airgapped box.
+      NEO4J_dbms_usage__report_enabled: "false"
     ports: ["${NEO4J_HTTP_PORT:-7474}:7474", "${NEO4J_BOLT_PORT:-7687}:7687"]
     volumes: [neo4jdata:/data]
     healthcheck:
