@@ -1,0 +1,4 @@
+# The SFU Telemetry Contract, vendored verbatim and pinned by SHA256SUMS
+# (test_telemetry_contract.py). Never let git rewrite its line endings, or a
+# Windows checkout (core.autocrlf=true) fails the checksum gate.
+* -text

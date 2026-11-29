@@ -12,8 +12,8 @@ data is a separate, deliberate decision (§9).
 
 The rest of this file explains each step. This is the sequence:
 
-1. **Install:** Docker Desktop, Git, `gh`, PowerShell 7, and Tailscale if the LLM host is on the
-   tailnet. Run `gh auth login`.
+1. **Install:** Docker Desktop, Git, `gh` and PowerShell 7. The LLM host is reached on the LAN; no
+   tailnet ([EGRESS-REVIEW](EGRESS-REVIEW.md)). Run `gh auth login`.
 2. **Clone into the live tree:** `git clone https://github.com/humanaxiom/recruiter-assistant.git
    C:\repos\recruiter-assistant`. Then `docker ps` to confirm nothing holds 29500/29800/29432/29379/
    29474/29687.

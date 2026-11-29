@@ -41,6 +41,7 @@ from sfu_telemetry.arq_ext import instrument_arq_pool, job_hooks
 
 from src.models.ddl import init_schema
 from src.pipeline.llm import CachedEmbedder, LLMClient
+from src.pipeline.llm.client import read_api_key_file
 from src.settings import get_settings
 from src.storage.blob_store import BlobStore
 from src.telemetry import setup_telemetry
@@ -102,6 +103,8 @@ async def startup(ctx: dict[str, Any]) -> None:
 
     # Every knob comes from settings — the client is the ONLY egress, and it
     # points at the local Ollama /v1 endpoint. No cloud inference, ever.
+    # Resolved first so a bad LLM_API_KEY_FILE fails startup, not the first call.
+    api_key = read_api_key_file(s.llm_api_key_file)
     llm = LLMClient(
         s.llm_base_url,
         s.llm_model_generation,
@@ -112,6 +115,7 @@ async def startup(ctx: dict[str, Any]) -> None:
         breaker_cooldown_s=s.llm_breaker_cooldown_s,
         debug_llm=s.debug_llm,
         native_chat=s.llm_ollama_native,
+        api_key=api_key,
         # The 768-d contract, enforced at the source: the same settings value
         # bootstrap_neo4j_schema builds the vector indexes from. A model that
         # returns a different width now fails at embed() instead of surfacing

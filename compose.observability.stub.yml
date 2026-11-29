@@ -1,0 +1,18 @@
+# LAB ONLY: lets the zone model gateway reach the offline LLM stub on the zone's
+# internal models network. Never used on a box with a real model behind the
+# gateway.
+#
+#   docker compose -f docker-compose.yml -f compose.telemetry.yml \
+#     -f compose.observability.yml -f compose.observability.stub.yml up -d
+networks:
+  sfu-models:
+    external: true
+    name: ${SFU_MODELS_NETWORK:?the zone's models network, e.g. sfu-models-sfu-dc-sim}
+
+services:
+  llmstub:
+    networks:
+      default: {}
+      sfu-models:
+        aliases:
+          - recruiter-llmstub

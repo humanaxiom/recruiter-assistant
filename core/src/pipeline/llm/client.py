@@ -35,6 +35,7 @@ import logging
 import random
 import re
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 from urllib.parse import urlparse
 
@@ -163,6 +164,26 @@ def _strip_nuls(value: Any, _depth: int = 0) -> Any:
     return value
 
 
+def read_api_key_file(path: str) -> str | None:
+    """Resolve the zone gateway key from a mounted file (``LLM_API_KEY_FILE``).
+
+    "" means no key. A configured-but-unusable path fails loud, naming the
+    setting and the path, never the file content.
+    """
+    if not path:
+        return None
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(
+            f"LLM_API_KEY_FILE {path!r} could not be read ({type(exc).__name__})"
+        ) from None
+    key = raw.strip()
+    if not key:
+        raise ValueError(f"LLM_API_KEY_FILE {path!r} is empty")
+    return key
+
+
 class LLMClient:
     """Async OpenAI-compatible client with retries, circuit breaker, JSON mode.
 
@@ -186,6 +207,7 @@ class LLMClient:
         native_chat: bool = False,
         expected_dim: int | None = None,
         http_client: httpx.AsyncClient | None = None,
+        api_key: str | None = None,
     ) -> None:
         self._base = base_url.rstrip("/")
         # Host only (no scheme/port/path) for the GenAI span's server.address.
@@ -209,6 +231,10 @@ class LLMClient:
         # mis-pointed llm_model_embedding produces vectors that only blow up
         # much later, at Neo4j write time.
         self._expected_dim = expected_dim
+
+        # Zone model gateway bearer key. Held privately, sent per request (so an
+        # injected http_client works), never logged, never in a span or repr.
+        self._api_key = api_key or None
 
         self._owns_http = http_client is None
         self._http = http_client or httpx.AsyncClient(timeout=timeout_s)
@@ -452,7 +478,9 @@ class LLMClient:
                 call.record_attempt()
                 start = time.perf_counter()
                 try:
-                    response = await self._http.post(url, json=body)
+                    response = await self._http.post(
+                        url, json=body, headers=self._auth_headers()
+                    )
                 except (
                     httpx.ConnectError,
                     httpx.ReadTimeout,
@@ -528,6 +556,11 @@ class LLMClient:
             raise LLMUnavailableError(
                 f"all {self._max_retries + 1} attempts failed: {last_exc!r}"
             )
+
+    def _auth_headers(self) -> dict[str, str]:
+        if not self._api_key:
+            return {}
+        return {"Authorization": f"Bearer {self._api_key}"}
 
     def _check_breaker(self) -> None:
         if self._opened_at is None:

@@ -48,6 +48,32 @@ SMOKE_NETWORK=recruiter-stress_default SMOKE_IMAGE=recruiter-stress-api ./script
 COMPOSE_PROJECT_NAME=recruiter-stress COMPOSE_FILE="docker-compose.yml;docker-compose.stress.yml" ./scripts/doctor.sh
 ```
 
+**SFU observability zone (ADR-048) on the stress stack.** The SFU observability lab
+(`C:\Repos\sfu-observability-stack`) runs on this box. Recruiter is class S, so it lives in the S zone
+**`sfu-dc-sim`**, not in aria-lab-dev, whose ceiling is I. The stack is fully integrated there:
+- **telemetry**;
+- **audit trail:** Postgres is on the zone's audit network, and the shipper reads `audit_log` as
+  `sfu_audit_reader`;
+- **model calls:** the worker calls the zone gateway with recruiter's class-S key.
+
+The runbook, with its checks and gotchas, is [docs/deploy/SFU-OBSERVABILITY.md](../deploy/SFU-OBSERVABILITY.md).
+Bring the stack up **only** this way. A plain `compose up` silently un-integrates it.
+
+```bash
+export SFU_ZONE=sfu-dc-sim SFU_ENVIRONMENT=dev SFU_TELEMETRY_NETWORK=sfu-telemetry-sfu-dc-sim \
+  SFU_AUDIT_NETWORK=sfu-audit-sfu-dc-sim SFU_AUDIT_DB_ALIAS=recruiter-stress-db \
+  SFU_MODELS_NETWORK=sfu-models-sfu-dc-sim \
+  SFU_GATEWAY_KEY_FILE=C:/Repos/sfu-observability-stack/zone/secrets/sfu-dc-sim/client-recruiter-s.key
+docker compose -p recruiter-stress -f docker-compose.yml -f docker-compose.stress.yml \
+  -f compose.telemetry.yml -f compose.observability.yml -f compose.gateway.yml \
+  -f compose.observability.stub.yml --profile stub up -d
+```
+
+Where things land:
+- **Logs:** sfu-dc-sim's zone Loki (127.0.0.1:47522).
+- **Metrics and gateway usage:** central Prometheus (127.0.0.1:47490).
+- **Grafana:** zone sfu-dc-sim at 47524, centre at 47400.
+
 On the stress stack, doctor's `deploy.auth_disabled` finding is expected. The stub raises an error on
 any prompt it doesn't know, for example interview questions, and marks all evidence "met".
 
@@ -77,7 +103,20 @@ docker compose -f docker-compose.yml -f compose.cas.yml up -d --build api worker
 curl -s -o /dev/null -w '%{redirect_url}\n' http://localhost:29500/   # must be http://localhost:29800/auth/cas/login...
 ```
 
-**Always name both compose files.** The live stack was started by `quickstart.ps1` with
+**Since 2026-11-29, the live stack is in SFU zone `sfu-dc-sim`.** It has telemetry and the audit
+trail, Taleo is off (airgap posture), and the model is aria-gb10 on the LAN. The model is NOT behind
+the zone gateway: that gateway cannot reach a LAN GPU host yet. See
+[SFU-OBSERVABILITY §4](../deploy/SFU-OBSERVABILITY.md). Replace the `up` line above with:
+
+```bash
+export SFU_ZONE=sfu-dc-sim SFU_ENVIRONMENT=pilot SFU_TELEMETRY_NETWORK=sfu-telemetry-sfu-dc-sim \
+  SFU_AUDIT_NETWORK=sfu-audit-sfu-dc-sim SFU_AUDIT_DB_ALIAS=recruiter-live-db \
+  LLM_BASE_URL=http://192.168.1.74:11434/v1   # until the live .env says so itself
+docker compose -f docker-compose.yml -f compose.cas.yml -f compose.telemetry.yml \
+  -f compose.observability.yml -f compose.airgap.yml up -d --build api worker frontend postgres
+```
+
+**Always name every compose file.** The live stack was started by `quickstart.ps1` with
 `-f docker-compose.yml -f compose.cas.yml`. A plain `docker compose up` recreates the containers
 from `docker-compose.yml` alone. On 2026-11-24 that dropped `CAS_LOCAL_*`, and `localhost:29500`
 logins then timed out at sfuai.ca until 11-25. The defaults now also live in `docker-compose.yml`,
@@ -92,8 +131,9 @@ retried. **Deploying needs the product owner's consent.**
 
 ## 4. The model hosts
 
-- Ollama runs on lab GPU boxes over Tailscale: **aria-gb10** (the default, IP in `.env.example`) and
-  **aria-spark1**. Both are **shared** with other teams' systems. The final production target is
+- Ollama runs on lab GPU boxes on the LAN: **aria-gb10** (the default, `192.168.1.74`, in
+  `.env.example`) and **aria-spark1**. **No tailnet** (product owner, 2026-11-28; target airgapped,
+  [EGRESS-REVIEW](../deploy/EGRESS-REVIEW.md)). Both are **shared** with other teams' systems. The final production target is
   ADA6000 boxes running vLLM, which are not ready yet.
 - **Never diagnose model behaviour on a contended host.** Check `GET http://<host>:11434/api/ps`
   first. A foreign `gpt-oss:120b` sat resident through much of November.

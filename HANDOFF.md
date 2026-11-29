@@ -68,11 +68,10 @@ owner the same day.
 
 **Next, in the product owner's order:**
 
-1. **The job-page redesign (Option A) is BUILT on `feat/job-page-v2`.** S1–S5,
-   review and S6 (editable job details, asked for by the PO after review) are
-   done. An edited title clears `title_provisional`, so a parse never
-   overwrites it. It is awaiting **H3** (push, PR, merge), which
-   needs the product owner's consent. Contract:
+1. **The job-page redesign (Option A) is MERGED to `main` (PR #119,
+   2026-11-28).** S1–S5, review and S6 (editable job details, asked for by the
+   PO after review) are done. An edited title clears `title_provisional`, so a
+   parse never overwrites it. It is not yet deployed to the pilot. Contract:
    [S-contract.md](docs/plans/2026-11-job-page-redesign/S-contract.md); actuals
    are in README §11.
    - **Rollout:** `JOB_PAGE_V2` is off by default. A per-user preview is set by
@@ -80,9 +79,9 @@ owner the same day.
      admin toggles the column on the Users screen. With the flag off, v1 is
      byte-identical (golden test).
    - **Next:**
-     - **H3.**
-     - Deploy the merge to the pilot. The DDL adds
-       `users.job_page_v2 … DEFAULT false` on startup.
+     - Deploy `main` to the pilot (needs the PO's consent). The DDL adds
+       `users.job_page_v2 … DEFAULT false` and `audit_log.trace_id` (the
+       telemetry pilot, ADR-048, export off by default) on startup.
      - **H4:** turn the preview on for one manager.
      - The **HR demo** runs from the local stress stack (`recruiter-stress`,
        http://localhost:28500, CAS off, v2 on). Refresh it to branch HEAD and
@@ -91,9 +90,27 @@ owner the same day.
      run without it.
    - **CSRF, measured:** the page has 1 one-shot slot (the export download,
      minted on the Candidates tab only), not 15. A wrong page token is a 403.
-2. Feature 4, "Ask the pool"; then feature 5, the department picklist. Neither
+2. **SFU observability: full zone integration, built on
+   `feat/observability-integration`.**
+   - **Done:** telemetry, the audit ledger and model calls through the zone
+     gateway. The stress stack is fully integrated in the class-S zone
+     `sfu-dc-sim`. Runbook:
+     [docs/deploy/SFU-OBSERVABILITY.md](docs/deploy/SFU-OBSERVABILITY.md).
+   - **Live:** telemetry and the audit ledger, with model calls direct to
+     aria-gb10 **on the LAN**. **No tailnet**, by the product owner's order
+     (2026-11-28); the target is airgapped.
+   - **Open:**
+     - ADR-048's production sign-offs: an owner, SFU infrastructure, a
+       privacy-officer review. The PO chose to proceed with these recorded
+       as open.
+     - Decided 2026-11-29 ([EGRESS-REVIEW](docs/deploy/EGRESS-REVIEW.md)):
+       Taleo is OFF through `compose.airgap.yml`. CAS stays, as an exception
+       for the current environment, because it is reachable within SFU.
+     - Build-time downloads need a wheelhouse plus saved images before an
+       airgapped install.
+3. Feature 4, "Ask the pool"; then feature 5, the department picklist. Neither
    has been started.
-3. Owed, not built:
+4. Owed, not built:
    - S4 model-check profile for `interview_questions_v1`, once gb10 is
      uncontended.
    - A signed-in drive on the pilot box of the decision record and interview

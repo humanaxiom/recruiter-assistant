@@ -1,0 +1,25 @@
+# SFU zone integration (ADR-048): the AUDIT TRAIL. Use on top of
+# compose.telemetry.yml. Runbook: docs/deploy/SFU-OBSERVABILITY.md.
+#
+#   docker compose -f docker-compose.yml -f compose.telemetry.yml \
+#     -f compose.observability.yml up -d
+#
+# The zone's audit-shipper reads `audit_log` with a SELECT-only role
+# (`sfu_audit_reader`) over the zone's internal audit network. Postgres is the
+# ONLY container that joins that network; Neo4j and Redis stay off it.
+#
+# Model calls through the zone gateway are a separate overlay,
+# compose.gateway.yml, so a box whose gateway cannot reach its GPU host yet
+# can take the audit trail alone.
+networks:
+  sfu-audit:
+    external: true
+    name: ${SFU_AUDIT_NETWORK:?the zone's audit network, e.g. sfu-audit-sfu-dc-sim}
+
+services:
+  postgres:
+    networks:
+      default: {}
+      sfu-audit:
+        aliases:
+          - ${SFU_AUDIT_DB_ALIAS:?the DB alias the audit-shipper connects to}
