@@ -5,7 +5,7 @@ AI touches a candidate's data. **Scope:** every LLM call, every embedding, and t
 
 > **Three principles that constrain everything below.**
 > 1. **Offline-only.** All inference runs on a self-hosted, OpenAI-compatible Ollama endpoint set via
->    `LLM_BASE_URL` — this team's is the GPU host **aria-gb10** over Tailscale (`host.docker.internal:11434`
+>    `LLM_BASE_URL` — this team's is the GPU host **aria-gb10** on the LAN (no tailnet) (`host.docker.internal:11434`
 >    only if you run your own Ollama on the app box). **No cloud AI call exists anywhere in the codebase**,
 >    by design (PIPEDA/FIPPA).
 > 2. **PII never enters an embedding.** Candidate identity is redacted before any text is embedded, and the
@@ -20,7 +20,7 @@ AI touches a candidate's data. **Scope:** every LLM call, every embedding, and t
 
 | Role | Model | Where | Key facts |
 |---|---|---|---|
-| **Generation** (structured extraction, evidence) | `gpt-oss:20b` | local Ollama / Tailscale peer | A **reasoning** model — allocates tokens to a hidden reasoning trace, so `max_tokens` must budget reasoning *plus* JSON output (ADR-021 §6). Called only via strict-JSON mode. |
+| **Generation** (structured extraction, evidence) | `gpt-oss:20b` | local Ollama / LAN GPU host | A **reasoning** model — allocates tokens to a hidden reasoning trace, so `max_tokens` must budget reasoning *plus* JSON output (ADR-021 §6). Called only via strict-JSON mode. |
 | **Embeddings** | `nomic-embed-text` | same endpoint | **768-dim, cosine.** One number, one place: `settings.llm_embedding_dim` is the single source of the 768-d contract and the Neo4j `vector.dimensions`. |
 | **Transport** | `LLMClient` (hand-rolled `httpx`) | `core/src/pipeline/llm/client.py` | OpenAI-compatible chat / JSON-mode / embeddings + Ollama-native `/api/chat` path. Retries (default 2), **circuit breaker** (10 consecutive failures → open 30 s), `llm_timeout_s` (120 s default; ADR-021 recommends 150–170 s on the measured peer). |
 | **Embedding cache** | `CachedEmbedder` | Redis read-through | 90-day TTL; batches text, dedupes repeat embeds. |

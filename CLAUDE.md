@@ -9,11 +9,16 @@ Read automatically by Claude Code every session. This governs ALL work in this r
 - **Python 3.11+**, FastAPI (API), Flask (frontend), arq + Redis (async queue)
 - **Postgres** = transactional data (asyncpg; tables created on startup, no migration framework yet)
 - **Neo4j** = agent graph memory + vector indexes (768-dim, cosine, `nomic-embed-text`)
-- **Ollama over the tailnet** at `${LLM_BASE_URL}` — defaults to the GPU host `aria-gb10`
-  (`.env.example` ships its tailnet IP); `host.docker.internal:11434/v1` is only the fallback for someone
-  running their own Ollama on the app box. There is NO local Ollama in the standard setup.
-  NEVER add cloud API calls. **Inference is offline, without exception** — no model
-  call ever leaves the tailnet, and no candidate data, résumé, prompt or shortlist
+- **Ollama on the LAN** at `${LLM_BASE_URL}`. It defaults to the GPU host `aria-gb10`
+  (`192.168.1.74`, `aria-gb10.local`; `.env.example` ships that address).
+  `host.docker.internal:11434/v1` is only a fallback for someone running their own
+  Ollama on the app box; the standard setup has no local Ollama. **No tailnet**
+  (product owner, 2026-11-28): the target is an airgapped deployment, and every
+  egress is inventoried in [docs/deploy/EGRESS-REVIEW.md](docs/deploy/EGRESS-REVIEW.md).
+  In a fully integrated SFU zone, the worker calls the zone's model gateway instead
+  ([docs/deploy/SFU-OBSERVABILITY.md](docs/deploy/SFU-OBSERVABILITY.md)).
+  NEVER add cloud API calls. **Inference is offline, without exception.** No model
+  call ever leaves the LAN, and no candidate data, résumé, prompt or shortlist
   ever crosses a boundary.
 - **ONE documented egress carve-out exists, and it is not an inference one:**
   [ADR-046](docs/adr/046-taleo-job-source-egress-carveout.md) permits outbound HTTPS
@@ -33,6 +38,14 @@ Read automatically by Claude Code every session. This governs ALL work in this r
   pins data class `S` and `minimal` content, and no setting can raise either.
   Container logs are collected only from api/worker/frontend, and only when
   `compose.telemetry.yml` opts them in. No datastore is ever on that network.
+  **Full zone integration** (ADR-048 amendment 2026-11-28,
+  [runbook](docs/deploy/SFU-OBSERVABILITY.md)) adds two in-box paths, both
+  opt-in through `compose.observability.yml`:
+  - the zone's audit shipper reads `audit_log` through a SELECT-only role, over an
+    audit network that only Postgres joins;
+  - the worker calls the zone model gateway with a class-S key file.
+
+  The zone must be class S or higher.
 - Everything except Ollama runs in Docker (`docker compose up -d`)
 
 ## Non-negotiable gates — run before EVERY commit

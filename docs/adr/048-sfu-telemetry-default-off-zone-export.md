@@ -140,3 +140,46 @@ What changes here:
   contract's own checker (a pinned copy in `tests/contract/`).
 - Data class `S` and content level `minimal` stay fixed in `src/telemetry.py`.
 
+
+## Amendment 2026-11-28 (b): full zone integration, and the zone's data class
+
+The product joined a zone of the SFU observability stack on three paths, not
+one. The two new paths are opt-in through `compose.observability.yml`, and
+both stay inside the box:
+
+- **Audit trail.** The zone's audit-shipper reads `audit_log` and writes
+  signed, chained envelopes to the zone ledger. Actors are pseudonymised, and
+  `context` and `details` travel as digests.
+  - It connects as `sfu_audit_reader`, a role with SELECT on `audit_log`
+    only. It is created by the operator, not by DDL, because the password
+    lives in the zone's secrets.
+  - It connects over the zone's internal audit network, and **only Postgres
+    joins that network**.
+  - The live alternative was granting the zone access to the product's
+    default network. That was rejected: the shipper would then reach Neo4j,
+    Redis and the API too.
+- **Model calls through the zone gateway.** Only the worker calls a model, so
+  only the worker is pointed at it. It uses
+  `LLM_BASE_URL=http://model-gateway:8080/v1` and sends a per-product, per-class
+  bearer key read from `LLM_API_KEY_FILE`. The key never enters the
+  environment, a log line or a span. The gateway puts policy, budgets and a
+  kill switch in front of every call, and it still forwards only to the zone's
+  own model server.
+- **The zone must be class S or higher.** The gateway caps a call at the
+  lowest class among product, model and zone. The lab's development zone
+  (aria-lab-dev, class I) correctly refused recruiter with
+  `zone_data_class_exceeded`, so recruiter lives in an S zone.
+  - Never mislabel the key's class, or raise a zone's ceiling, to make a call
+    pass.
+  - For the same reason, `compose.telemetry.yml` now requires `SFU_ZONE`
+    (there is no default) and labels every app container with `sfu.zone` and
+    `sfu.data_class=S`. Without those labels, the log agent of whichever zone
+    owns the host collects the lines.
+- **Neo4j's anonymous usage reporting is off.** That outbound call to
+  neo4j.com had run unnoticed. It turned up in the egress review for the
+  airgapped target ([EGRESS-REVIEW](../deploy/EGRESS-REVIEW.md)).
+
+**Production obligations (Consequences) are still OPEN.** The collector has no
+named owner, SFU infrastructure is not confirmed, and the privacy officer has
+not reviewed the attribute list. The product owner chose on 2026-11-28 to
+connect the pilot box with these recorded as open.

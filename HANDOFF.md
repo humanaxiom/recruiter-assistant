@@ -90,9 +90,27 @@ owner the same day.
      run without it.
    - **CSRF, measured:** the page has 1 one-shot slot (the export download,
      minted on the Candidates tab only), not 15. A wrong page token is a 403.
-2. Feature 4, "Ask the pool"; then feature 5, the department picklist. Neither
+2. **SFU observability: full zone integration, built on
+   `feat/observability-integration`.**
+   - **Done:** telemetry, the audit ledger and model calls through the zone
+     gateway. The stress stack is fully integrated in the class-S zone
+     `sfu-dc-sim`. Runbook:
+     [docs/deploy/SFU-OBSERVABILITY.md](docs/deploy/SFU-OBSERVABILITY.md).
+   - **Live:** telemetry and the audit ledger, with model calls direct to
+     aria-gb10 **on the LAN**. **No tailnet**, by the product owner's order
+     (2026-11-28); the target is airgapped.
+   - **Open:**
+     - ADR-048's production sign-offs: an owner, SFU infrastructure, a
+       privacy-officer review. The PO chose to proceed with these recorded
+       as open.
+     - PO decisions from [EGRESS-REVIEW](docs/deploy/EGRESS-REVIEW.md):
+       Taleo off for airgap? (it is ON on live), and is CAS inside the
+       airgap boundary?
+     - Build-time downloads need a wheelhouse plus saved images before an
+       airgapped install.
+3. Feature 4, "Ask the pool"; then feature 5, the department picklist. Neither
    has been started.
-3. Owed, not built:
+4. Owed, not built:
    - S4 model-check profile for `interview_questions_v1`, once gb10 is
      uncontended.
    - A signed-in drive on the pilot box of the decision record and interview

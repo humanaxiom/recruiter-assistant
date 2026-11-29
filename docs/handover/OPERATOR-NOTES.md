@@ -48,23 +48,31 @@ SMOKE_NETWORK=recruiter-stress_default SMOKE_IMAGE=recruiter-stress-api ./script
 COMPOSE_PROJECT_NAME=recruiter-stress COMPOSE_FILE="docker-compose.yml;docker-compose.stress.yml" ./scripts/doctor.sh
 ```
 
-**Telemetry (ADR-048) on the stress stack.** The SFU observability lab (`C:\Repos\sfu-observability-stack`)
-runs on this box. Its zone is **`aria-lab-dev`**, on the external network `sfu-telemetry`. Add the overlay
-and set the zone. The overlay's default zone, `dev-zone`, makes the log agent drop every line, because the
-zone must match.
+**SFU observability zone (ADR-048) on the stress stack.** The SFU observability lab
+(`C:\Repos\sfu-observability-stack`) runs on this box. Recruiter is class S, so it lives in the S zone
+**`sfu-dc-sim`**, not in aria-lab-dev, whose ceiling is I. The stack is fully integrated there:
+- **telemetry**;
+- **audit trail:** Postgres is on the zone's audit network, and the shipper reads `audit_log` as
+  `sfu_audit_reader`;
+- **model calls:** the worker calls the zone gateway with recruiter's class-S key.
+
+The runbook, with its checks and gotchas, is [docs/deploy/SFU-OBSERVABILITY.md](../deploy/SFU-OBSERVABILITY.md).
+Bring the stack up **only** this way. A plain `compose up` silently un-integrates it.
 
 ```bash
-SFU_ZONE=aria-lab-dev SFU_ENVIRONMENT=dev docker compose -p recruiter-stress \
-  -f docker-compose.yml -f docker-compose.stress.yml -f compose.telemetry.yml --profile stub up -d
+export SFU_ZONE=sfu-dc-sim SFU_ENVIRONMENT=dev SFU_TELEMETRY_NETWORK=sfu-telemetry-sfu-dc-sim \
+  SFU_AUDIT_NETWORK=sfu-audit-sfu-dc-sim SFU_AUDIT_DB_ALIAS=recruiter-stress-db \
+  SFU_MODELS_NETWORK=sfu-models-sfu-dc-sim \
+  SFU_GATEWAY_KEY_FILE=C:/Repos/sfu-observability-stack/zone/secrets/sfu-dc-sim/client-recruiter-s.key
+docker compose -p recruiter-stress -f docker-compose.yml -f docker-compose.stress.yml \
+  -f compose.telemetry.yml -f compose.observability.yml -f compose.observability.stub.yml \
+  --profile stub up -d
 ```
 
-Products need no token (the product tier is unauthenticated, class S).
-- **Logs** go to zone Loki (127.0.0.1:47441, as `recruiter-api|frontend|worker`).
-- **Metrics and span metrics** go to central Prometheus (127.0.0.1:47490).
-- **Grafana:** zone at 47401, centre at 47400.
-
-A later `compose up` without the overlay silently turns export off again. The **live** stack stays off until
-ADR-048's production sign-offs are done.
+Where things land:
+- **Logs:** sfu-dc-sim's zone Loki (127.0.0.1:47522).
+- **Metrics and gateway usage:** central Prometheus (127.0.0.1:47490).
+- **Grafana:** zone sfu-dc-sim at 47524, centre at 47400.
 
 On the stress stack, doctor's `deploy.auth_disabled` finding is expected. The stub raises an error on
 any prompt it doesn't know, for example interview questions, and marks all evidence "met".
@@ -110,8 +118,9 @@ retried. **Deploying needs the product owner's consent.**
 
 ## 4. The model hosts
 
-- Ollama runs on lab GPU boxes over Tailscale: **aria-gb10** (the default, IP in `.env.example`) and
-  **aria-spark1**. Both are **shared** with other teams' systems. The final production target is
+- Ollama runs on lab GPU boxes on the LAN: **aria-gb10** (the default, `192.168.1.74`, in
+  `.env.example`) and **aria-spark1**. **No tailnet** (product owner, 2026-11-28; target airgapped,
+  [EGRESS-REVIEW](../deploy/EGRESS-REVIEW.md)). Both are **shared** with other teams' systems. The final production target is
   ADA6000 boxes running vLLM, which are not ready yet.
 - **Never diagnose model behaviour on a contended host.** Check `GET http://<host>:11434/api/ps`
   first. A foreign `gpt-oss:120b` sat resident through much of November.
