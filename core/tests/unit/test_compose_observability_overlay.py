@@ -1,14 +1,16 @@
 """Full integration with an SFU observability zone: the compose overlays.
 
 ``compose.telemetry.yml`` (ADR-048) already exports telemetry. Integrating
-fully adds two paths, each in ``compose.observability.yml``:
+fully adds two paths, each in its own overlay so a box can take one:
 
-* **audit trail** — the zone's audit-shipper reads ``audit_log`` (with a
-  SELECT-only role) over the zone's internal audit network. Postgres is the
-  ONLY container that joins it.
-* **model gateway** — the worker, the only process that calls a model, sends
-  every call to the zone gateway with this product's class-S key. The key is a
-  read-only mounted file, given to nothing else.
+* **audit trail** (``compose.observability.yml``) — the zone's audit-shipper
+  reads ``audit_log`` (with a SELECT-only role) over the zone's internal audit
+  network. Postgres is the ONLY container that joins it.
+* **model gateway** (``compose.gateway.yml``) — the worker, the only process
+  that calls a model, sends every call to the zone gateway with this product's
+  class-S key. The key is a read-only mounted file, given to nothing else. A
+  box whose zone gateway cannot reach its GPU host (the pilot, 2026-11-29)
+  takes the audit trail without this file.
 
 ``compose.observability.stub.yml`` is lab-only: it lets the zone gateway reach
 the offline stub on the zone's internal models network.
@@ -87,11 +89,16 @@ def test_no_other_datastore_appears_in_the_overlay() -> None:
         assert name not in services
 
 
-# ── compose.observability.yml: the model path ───────────────────────────────
+def test_the_audit_overlay_carries_only_the_audit_path() -> None:
+    # A box can take the audit trail without the gateway (no key required).
+    assert list(_load("compose.observability.yml")["services"]) == ["postgres"]
+
+
+# ── compose.gateway.yml: the model path ───────────────────────────────────────
 
 
 def test_the_worker_calls_the_zone_gateway_over_the_v1_api() -> None:
-    env = _load("compose.observability.yml")["services"]["worker"]["environment"]
+    env = _load("compose.gateway.yml")["services"]["worker"]["environment"]
     assert env["LLM_BASE_URL"] == "http://model-gateway:8080/v1"
     assert env["LLM_API_KEY_FILE"] == KEY_PATH
     # The gateway serves only the OpenAI-compatible /v1 routes.
@@ -99,7 +106,7 @@ def test_the_worker_calls_the_zone_gateway_over_the_v1_api() -> None:
 
 
 def test_the_worker_gets_the_key_as_a_read_only_file() -> None:
-    vols = _load("compose.observability.yml")["services"]["worker"]["volumes"]
+    vols = _load("compose.gateway.yml")["services"]["worker"]["volumes"]
     (mount,) = [v for v in vols if KEY_PATH in str(v)]
     assert str(mount).endswith(f"{KEY_PATH}:ro")
     assert "${SFU_GATEWAY_KEY_FILE:?" in str(mount)
@@ -107,7 +114,7 @@ def test_the_worker_gets_the_key_as_a_read_only_file() -> None:
 
 @pytest.mark.parametrize("name", ["api", "frontend"])
 def test_no_other_container_receives_the_key(name: str) -> None:
-    svc = _load("compose.observability.yml")["services"].get(name, {})
+    svc = _load("compose.gateway.yml")["services"].get(name, {})
     assert KEY_PATH not in str(svc)
 
 
