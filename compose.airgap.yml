@@ -1,0 +1,23 @@
+# The posture of an airgapped deployment (product owner, 2026-11-28: no
+# tailnet, target airgapped; inventory in docs/deploy/EGRESS-REVIEW.md).
+#
+#   docker compose -f docker-compose.yml -f compose.cas.yml -f compose.airgap.yml up -d
+#
+# It only turns things OFF. Per-box addresses (LLM_BASE_URL = the GPU host on
+# the LAN) stay in .env.
+#
+# Taleo (ADR-046) is the product's one internet egress. An `environment:`
+# entry overrides `env_file`, so TALEO_ENABLED=true left in .env cannot win.
+# Manual Taleo PDF and roster upload keep working; they never leave the box.
+#
+# CAS is NOT turned off here. SFU's CAS is reachable within SFU, and the
+# product owner made it an exception for the current environment
+# (EGRESS-REVIEW R6).
+
+services:
+  api:
+    environment:
+      TALEO_ENABLED: "false"
+  worker:
+    environment:
+      TALEO_ENABLED: "false"
