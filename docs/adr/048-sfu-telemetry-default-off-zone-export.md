@@ -144,7 +144,8 @@ What changes here:
 ## Amendment 2026-11-28 (b): full zone integration, and the zone's data class
 
 The product joined a zone of the SFU observability stack on three paths, not
-one. The two new paths are opt-in through `compose.observability.yml`, and
+one. The two new paths are opt-in, `compose.observability.yml` (audit) and
+`compose.gateway.yml` (models), and
 both stay inside the box:
 
 - **Audit trail.** The zone's audit-shipper reads `audit_log` and writes

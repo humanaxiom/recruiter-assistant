@@ -12,7 +12,7 @@ including the 2026-11-28 full-integration amendment.
 |---|---|---|---|
 | **Telemetry** | Spans, metrics and log lines. Metadata only (class S, content `minimal`) | `compose.telemetry.yml` | collector, zone Loki; the centre sees metrics and counts only |
 | **Audit trail** | `audit_log` rows. The shipper pseudonymises actors and keeps digests of `context`/`details` | `compose.observability.yml`: Postgres joins the zone's audit network | audit-shipper, signed ledger, checkpoint relay |
-| **Model calls** | Prompts and responses go to the zone gateway, which forwards them to the zone's model server | `compose.observability.yml`: the worker calls the gateway with a key | model gateway, OPA policy, budgets, kill switch |
+| **Model calls** | Prompts and responses go to the zone gateway, which forwards them to the zone's model server | `compose.gateway.yml`: the worker calls the gateway with a key | model gateway, OPA policy, budgets, kill switch |
 
 Nothing here leaves the box. The zone is the trust boundary.
 
@@ -100,8 +100,8 @@ export SFU_ZONE=sfu-dc-sim SFU_ENVIRONMENT=dev \
   SFU_MODELS_NETWORK=sfu-models-sfu-dc-sim \
   SFU_GATEWAY_KEY_FILE=C:/Repos/sfu-observability-stack/zone/secrets/sfu-dc-sim/client-recruiter-s.key
 docker compose -p recruiter-stress -f docker-compose.yml -f docker-compose.stress.yml \
-  -f compose.telemetry.yml -f compose.observability.yml -f compose.observability.stub.yml \
-  --profile stub up -d --build
+  -f compose.telemetry.yml -f compose.observability.yml -f compose.gateway.yml \
+  -f compose.observability.stub.yml --profile stub up -d --build
 ```
 
 - **`compose.telemetry.yml`:**
@@ -114,8 +114,9 @@ docker compose -p recruiter-stress -f docker-compose.yml -f docker-compose.stres
   aria-lab-dev.
   `SFU_TELEMETRY_NETWORK` defaults to `sfu-telemetry`, which is right when a
   box runs one zone.
-- **`compose.observability.yml`:**
-  - Postgres joins the audit network, and only Postgres.
+- **`compose.observability.yml`** (the audit trail): Postgres joins the audit
+  network, and only Postgres.
+- **`compose.gateway.yml`** (model calls):
   - The **worker**, the only process that calls a model, gets
     `LLM_BASE_URL=http://model-gateway:8080/v1`, `LLM_OLLAMA_NATIVE=false`
     (the gateway serves `/v1` only), and the key as a read-only file
@@ -171,9 +172,10 @@ What 2026-11-28 returned is in brackets.
     and in sfu-dc-sim `gpt-oss:20b` routes to the stress stub. So until the
     stack has a reviewed path from a zone gateway to a LAN GPU host, the live
     worker calls aria-gb10 **directly** on the LAN.
-  - Leave the gateway environment out for live. That means
-    `compose.observability.yml` minus the worker block. See the live command
-    in OPERATOR-NOTES §3.
+  - So live takes `compose.observability.yml` (audit) and leaves out
+    `compose.gateway.yml`. The live command is in OPERATOR-NOTES §3.
+- **Airgap posture:** live also takes `compose.airgap.yml`, which forces
+  Taleo off (product owner, 2026-11-29).
 - **Audit source:** a separate source entry (`recruiter-live/audit_log`) and
   alias, with its own `sfu_audit_reader` password.
 

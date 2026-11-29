@@ -65,8 +65,8 @@ export SFU_ZONE=sfu-dc-sim SFU_ENVIRONMENT=dev SFU_TELEMETRY_NETWORK=sfu-telemet
   SFU_MODELS_NETWORK=sfu-models-sfu-dc-sim \
   SFU_GATEWAY_KEY_FILE=C:/Repos/sfu-observability-stack/zone/secrets/sfu-dc-sim/client-recruiter-s.key
 docker compose -p recruiter-stress -f docker-compose.yml -f docker-compose.stress.yml \
-  -f compose.telemetry.yml -f compose.observability.yml -f compose.observability.stub.yml \
-  --profile stub up -d
+  -f compose.telemetry.yml -f compose.observability.yml -f compose.gateway.yml \
+  -f compose.observability.stub.yml --profile stub up -d
 ```
 
 Where things land:
@@ -103,7 +103,20 @@ docker compose -f docker-compose.yml -f compose.cas.yml up -d --build api worker
 curl -s -o /dev/null -w '%{redirect_url}\n' http://localhost:29500/   # must be http://localhost:29800/auth/cas/login...
 ```
 
-**Always name both compose files.** The live stack was started by `quickstart.ps1` with
+**Since 2026-11-29, the live stack is in SFU zone `sfu-dc-sim`.** It has telemetry and the audit
+trail, Taleo is off (airgap posture), and the model is aria-gb10 on the LAN. The model is NOT behind
+the zone gateway: that gateway cannot reach a LAN GPU host yet. See
+[SFU-OBSERVABILITY §4](../deploy/SFU-OBSERVABILITY.md). Replace the `up` line above with:
+
+```bash
+export SFU_ZONE=sfu-dc-sim SFU_ENVIRONMENT=pilot SFU_TELEMETRY_NETWORK=sfu-telemetry-sfu-dc-sim \
+  SFU_AUDIT_NETWORK=sfu-audit-sfu-dc-sim SFU_AUDIT_DB_ALIAS=recruiter-live-db \
+  LLM_BASE_URL=http://192.168.1.74:11434/v1   # until the live .env says so itself
+docker compose -f docker-compose.yml -f compose.cas.yml -f compose.telemetry.yml \
+  -f compose.observability.yml -f compose.airgap.yml up -d --build api worker frontend postgres
+```
+
+**Always name every compose file.** The live stack was started by `quickstart.ps1` with
 `-f docker-compose.yml -f compose.cas.yml`. A plain `docker compose up` recreates the containers
 from `docker-compose.yml` alone. On 2026-11-24 that dropped `CAS_LOCAL_*`, and `localhost:29500`
 logins then timed out at sfuai.ca until 11-25. The defaults now also live in `docker-compose.yml`,

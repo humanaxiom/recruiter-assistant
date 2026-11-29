@@ -17,6 +17,9 @@ Read automatically by Claude Code every session. This governs ALL work in this r
   egress is inventoried in [docs/deploy/EGRESS-REVIEW.md](docs/deploy/EGRESS-REVIEW.md).
   In a fully integrated SFU zone, the worker calls the zone's model gateway instead
   ([docs/deploy/SFU-OBSERVABILITY.md](docs/deploy/SFU-OBSERVABILITY.md)).
+  **Airgap posture** (PO, 2026-11-29): `compose.airgap.yml` forces Taleo off.
+  SFU CAS sign-in (`cas.sfu.ca`) is the one recorded exception for the current
+  environment, because it is reachable within SFU.
   NEVER add cloud API calls. **Inference is offline, without exception.** No model
   call ever leaves the LAN, and no candidate data, résumé, prompt or shortlist
   ever crosses a boundary.
@@ -40,7 +43,7 @@ Read automatically by Claude Code every session. This governs ALL work in this r
   `compose.telemetry.yml` opts them in. No datastore is ever on that network.
   **Full zone integration** (ADR-048 amendment 2026-11-28,
   [runbook](docs/deploy/SFU-OBSERVABILITY.md)) adds two in-box paths, both
-  opt-in through `compose.observability.yml`:
+  opt-in through `compose.observability.yml` (audit) and `compose.gateway.yml` (models):
   - the zone's audit shipper reads `audit_log` through a SELECT-only role, over an
     audit network that only Postgres joins;
   - the worker calls the zone model gateway with a class-S key file.

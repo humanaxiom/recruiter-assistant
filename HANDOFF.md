@@ -103,9 +103,9 @@ owner the same day.
      - ADR-048's production sign-offs: an owner, SFU infrastructure, a
        privacy-officer review. The PO chose to proceed with these recorded
        as open.
-     - PO decisions from [EGRESS-REVIEW](docs/deploy/EGRESS-REVIEW.md):
-       Taleo off for airgap? (it is ON on live), and is CAS inside the
-       airgap boundary?
+     - Decided 2026-11-29 ([EGRESS-REVIEW](docs/deploy/EGRESS-REVIEW.md)):
+       Taleo is OFF through `compose.airgap.yml`. CAS stays, as an exception
+       for the current environment, because it is reachable within SFU.
      - Build-time downloads need a wheelhouse plus saved images before an
        airgapped install.
 3. Feature 4, "Ask the pool"; then feature 5, the department picklist. Neither
