@@ -29,8 +29,12 @@ Never lower the key's class or raise a zone's ceiling to make a call pass.
 
 ## 1. Zone side (in the stack repo)
 
-These steps are done once per zone. On 2026-11-28 they are in the stack's
-commit `58e8422` and the lab's generated env and secret files.
+These steps are done once per zone. The zone side (recruiter's registration,
+the per-zone routing, the models and audit networks, explicit subnets) is in
+the stack's `main` through sfu-aria/sfu-observability-stack PR #13, which
+merges the deployment branch (`58e8422` and after) into the canonical stack.
+Use the stack's `main`, not that branch. The lab's env and secret files are
+generated.
 
 1. **Registry.** `registry/products.yaml`: recruiter's `zone` is the zone.
    `registry/models.yaml`: `gpt-oss:20b` and `nomic-embed-text` list that zone
@@ -168,11 +172,18 @@ What 2026-11-28 returned is in brackets.
 - **Models.** Live uses the real `gpt-oss:20b` on **aria-gb10, on the LAN**
   (`192.168.1.74`, `aria-gb10.local`). The tailnet is no longer used
   (product owner, 2026-11-28).
-  - The zone gateway cannot reach the LAN: its models network is internal,
-    and in sfu-dc-sim `gpt-oss:20b` routes to the stress stub. So until the
-    stack has a reviewed path from a zone gateway to a LAN GPU host, the live
-    worker calls aria-gb10 **directly** on the LAN.
-  - So live takes `compose.observability.yml` (audit) and leaves out
+  - The zone gateway **can** reach the LAN. It sits on the zone network,
+    which is not internal (only its `models` and `backend` networks are), and
+    the stack's `registry/egress.yaml` lists the zone's Ollama as the
+    gateway's model backend. An earlier version of this page said otherwise;
+    that was most likely written while a Docker network covered the LAN's
+    range (§5), which cut every container off from the LAN.
+  - Live still calls aria-gb10 **directly** today for a different reason:
+    sfu-dc-sim's routing (`zone/gateway/routing.sfu-dc-sim.yaml` in the
+    stack's `main`, after stack PR #13) sends `gpt-oss:20b` and `nomic-embed-text` to the stress stub. To
+    put live behind the gateway, point that routing's `recruiter-backend`
+    at aria-gb10's Ollama (a stack change), then add `compose.gateway.yml`.
+  - Until then live takes `compose.observability.yml` (audit) and leaves out
     `compose.gateway.yml`. The live command is in OPERATOR-NOTES §3.
 - **Airgap posture:** live also takes `compose.airgap.yml`, which forces
   Taleo off (product owner, 2026-11-29).
