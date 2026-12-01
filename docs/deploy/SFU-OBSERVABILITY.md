@@ -29,8 +29,12 @@ Never lower the key's class or raise a zone's ceiling to make a call pass.
 
 ## 1. Zone side (in the stack repo)
 
-These steps are done once per zone. On 2026-11-28 they are in the stack's
-commit `58e8422` and the lab's generated env and secret files.
+These steps are done once per zone. The zone side (recruiter's registration,
+the per-zone routing, the models and audit networks, explicit subnets) is in
+the stack's `main` through sfu-aria/sfu-observability-stack PR #13, which
+merges the deployment branch (`58e8422` and after) into the canonical stack.
+Use the stack's `main`, not that branch. The lab's env and secret files are
+generated.
 
 1. **Registry.** `registry/products.yaml`: recruiter's `zone` is the zone.
    `registry/models.yaml`: `gpt-oss:20b` and `nomic-embed-text` list that zone
@@ -176,7 +180,7 @@ What 2026-11-28 returned is in brackets.
     range (§5), which cut every container off from the LAN.
   - Live still calls aria-gb10 **directly** today for a different reason:
     sfu-dc-sim's routing (`zone/gateway/routing.sfu-dc-sim.yaml` in the
-    stack) sends `gpt-oss:20b` and `nomic-embed-text` to the stress stub. To
+    stack's `main`, after stack PR #13) sends `gpt-oss:20b` and `nomic-embed-text` to the stress stub. To
     put live behind the gateway, point that routing's `recruiter-backend`
     at aria-gb10's Ollama (a stack change), then add `compose.gateway.yml`.
   - Until then live takes `compose.observability.yml` (audit) and leaves out
