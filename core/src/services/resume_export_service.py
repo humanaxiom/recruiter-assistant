@@ -635,26 +635,56 @@ def _kept_umlaut_word(raw_text: str, norm_word: str) -> bool:
     return False
 
 
+def _given_and_surname_found(norm_text: str, full: str, floor: int) -> bool:
+    """The surname (last token of ``full``) occurs next to the given name (first
+    token) or its initial, in either order (``J. Doe``, ``Doe, Jane``), or the
+    given name and the surname both occur as whole words anywhere. The surname
+    on its own proves nothing: it may be an ordinary word."""
+    given, surname = full.split()[0], full.split()[-1]
+    if len(surname) < floor:
+        return False
+    sur, giv, ini = re.escape(surname), re.escape(given), re.escape(given[0])
+    sep = r"[\s,.]{1,3}"
+    head, tail = r"(?<![^\W_])", r"(?![^\W_])"
+    beside = (
+        rf"{head}(?:{giv}|{ini})\.?{sep}{sur}{tail}"
+        rf"|{head}{sur}{sep}(?:{giv}|{ini}){tail}"
+    )
+    if re.search(beside, norm_text):
+        return True
+    return (
+        len(given) >= floor
+        and _term_re(given).search(norm_text) is not None
+        and _term_re(surname).search(norm_text) is not None
+    )
+
+
 def _require_name_found(
     norm_text: str, variants: list[tuple[str, bool]], raw_text: str = ""
 ) -> None:
     """The vouch. ``variants`` is ``(form, tail_ok)`` pairs, the stored spelling
     first. Every form may vouch as the FULL name (first name and surname
     adjacent). Only a ``tail_ok`` form (the stored spelling and its umlaut
-    expansions) may also vouch as the surname alone; a form containing an
-    ae/oe/ue -> plain read-back (``baer`` -> ``bar``) is an ordinary word on its
-    own and never vouches through the tail, and a spelling made by cutting
-    ``aa`` is never offered at all."""
+    expansions) may also vouch through its parts, and never on the surname
+    alone: the surname must sit beside the given name or its initial, or the
+    given name and the surname must both occur as whole words. A form
+    containing an ae/oe/ue -> plain read-back (``baer`` -> ``bar``) is an
+    ordinary word on its own and never vouches through its parts, and a
+    spelling made by cutting ``aa`` is never offered at all."""
     if not norm_text:
         raise NotAnonymizedError("no text layer to redact or verify")
     if not variants[0][0]:
         raise NotAnonymizedError("no candidate name to vouch for")
     for i, (full, tail_ok) in enumerate(variants):
         floor = _MIN_TOKEN_LEN if i == 0 else _MIN_VARIANT_TOKEN_LEN
-        if tail_ok:
-            names: tuple[str, ...] = (full, full.rsplit(" ", 1)[-1])
-        elif " " in full.strip():
-            names = (full,)
+        if tail_ok and " " in full.strip():
+            if len(full) >= floor and _term_re(full).search(norm_text):
+                return
+            if _given_and_surname_found(norm_text, full, floor):
+                return
+            continue
+        if tail_ok or " " in full.strip():
+            names: tuple[str, ...] = (full,)
         else:
             # A one-word read-back (Baer -> bar) is an ordinary word and never
             # vouches on the plain letters; only a word that KEEPS the umlaut
@@ -698,8 +728,10 @@ def redact_text(text: str, terms: list[str]) -> str:
     Pure. Lines stay 1:1 and in order and ordinary text comes back untouched.
     ``terms[0]`` is the candidate's FULL name (the :func:`collect_terms`
     convention). Raises :class:`NotAnonymizedError` when neither the full name
-    nor the surname is in the text (the vouch: a check that only knows the term
-    list cannot notice a name the list never held), when there is no text, or
+    nor the given name with the surname (adjacent, initial allowed, or both as
+    whole words; never the surname alone) is in the text (the vouch: a check
+    that only knows the term list cannot notice a name the list never held),
+    when there is no text, or
     when text in a second script is left after redaction.
     """
     patterns, squash, vouch = _compile_terms(terms)
