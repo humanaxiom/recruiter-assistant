@@ -189,8 +189,11 @@ def test_guard_the_full_name_read_back_still_vouches_and_is_redacted(
     _redacted(lines, stored, [surname])
 
 
-def test_guard_the_stored_spelling_tail_alone_still_vouches() -> None:
-    _redacted(["Baer", BODY, "Sincerely, Baer"], "Jan Baer", ["Baer"])
+def test_guard_the_stored_spelling_tail_beside_the_initial_still_vouches() -> None:
+    # Was "Baer" alone (2026-12-02): the surname alone no longer vouches (see
+    # test_resume_export_vouch_given_name.py). The stored spelling stays
+    # tail-eligible beside the given name's initial; a read-back never is.
+    _redacted(["J. Baer", BODY, "Sincerely, Baer"], "Jan Baer", ["Baer"])
 
 
 def test_guard_the_stored_full_name_still_vouches() -> None:
