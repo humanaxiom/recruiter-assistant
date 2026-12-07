@@ -21,7 +21,7 @@
     {% if _reparsed > 0 %}
     <p id="reparsed-since-ranking" class="warning" role="status">{{ _reparsed }} résumé{{ '' if _reparsed == 1 else 's' }} re-parsed since this ranking. <a href="{{ url_for('job_shortlist', job_id=job.id) }}#generate-shortlist">Regenerate</a>.</p>
     {% endif %}
-    <olstyle="list-style:none;padding:0;margin:0">
+    <ol style="list-style:none;padding:0;margin:0">
       {% for e in shortlist_entries %}
       <li data-shortlist-row style="padding:6px 0;border-bottom:1px solid #eee">
         {# Keyed off metrics_invalidated only (see shortlist_cards.html): an
