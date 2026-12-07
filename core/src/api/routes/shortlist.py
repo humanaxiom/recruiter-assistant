@@ -210,10 +210,14 @@ async def shortlist_status(
     ``state=null``."""
     user_id = await scoped_user_id_or_403(user, role)
     state = await shortlist_service.get_shortlist_state(db, job_id, user_id=user_id)
+    # S2: counted only AFTER the (scoped) state read, so a refused or absent
+    # job 404s above without ever being counted.
+    reparsed = await shortlist_service.count_reparsed_since_ranking(db, job_id)
     if state is None:
-        return ShortlistStatusResponse(job_id=job_id)
+        return ShortlistStatusResponse(job_id=job_id, reparsed_since_ranking=reparsed)
     return ShortlistStatusResponse(
         job_id=job_id,
+        reparsed_since_ranking=reparsed,
         state=state.state,
         reason=state.reason,
         at=state.at,

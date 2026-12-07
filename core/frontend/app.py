@@ -1019,8 +1019,11 @@ def _render_job_detail(
     export_latest: dict[str, Any] | None = None
     export_csrf_token: str | None = None
     shortlist_entries: list[dict[str, Any]] | None = None
+    shortlist_status: dict[str, Any] | None = None
     if v2_tab == "shortlist":
         shortlist_entries = _fetch_shortlist_teaser(job_id)
+        # S2: tolerant, so an outage of just the status endpoint means no banner.
+        shortlist_status = _fetch_shortlist_status(job_id)
     # v1 reads these on every render; v2 only on the tab that shows them.
     if _is_writer_session() and (v2_tab is None or v2_tab == "candidates"):
         pending_splits = _list_pending_splits(job_id, job)
@@ -1044,6 +1047,7 @@ def _render_job_detail(
                 export_latest=export_latest,
                 export_csrf_token=export_csrf_token,
                 shortlist_entries=shortlist_entries,
+                shortlist_status=shortlist_status,
                 jd_has_no_requirements=_jd_yielded_no_requirements(job),
                 seniority_options=[(v, _readable(v)) for v in _SENIORITY_VALUES],
                 employment_type_options=[

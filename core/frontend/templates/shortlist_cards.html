@@ -95,6 +95,13 @@
   {% if _status is not none and _status.get('rerun_requested') %}
   <p id="rerun-queued" class="hint">A run is in progress; your regenerate request will run when it finishes.</p>
   {% endif %}
+  {# S2: derived "out of date" marker. Inside the swapped container so the poll
+     refreshes it; absent/0/older-API status renders nothing. "Regenerate" is a
+     plain anchor to the page's own Generate control (no form, no token). #}
+  {% set _reparsed = (_status.get('reparsed_since_ranking', 0) or 0) if _status is not none else 0 %}
+  {% if _reparsed > 0 %}
+  <p id="reparsed-since-ranking" class="warning" role="status">{{ _reparsed }} résumé{{ '' if _reparsed == 1 else 's' }} re-parsed since this ranking. <a href="#generate-shortlist">Regenerate</a>.</p>
+  {% endif %}
   {% if entries %}
   {# SPONSOR 2026-09-02 §O2 follow-on: "the declaration is a critical eval
      parameter", so a recruiter needs to see at a glance how many candidates
