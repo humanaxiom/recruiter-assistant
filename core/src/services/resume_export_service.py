@@ -1141,6 +1141,23 @@ def _page_count(pdf: bytes) -> int | None:
         doc.close()
 
 
+def _stored_extension(data: bytes) -> str:
+    """The extension an as-is file is exported under, from its own bytes.
+
+    Résumés are stored as .pdf, .docx, .rtf or .txt; cover letters have no
+    type column at all, so the bytes are the one source both share. A .docx
+    is a ZIP container. Anything unrecognised is text, which every reader
+    opens, rather than a ``.pdf`` that none can. PDF readers accept up to
+    1 KiB of junk before the ``%PDF`` header, so the check does too."""
+    if b"%PDF" in data[:1024]:
+        return "pdf"
+    if data.startswith(b"PK\x03\x04"):
+        return "docx"
+    if data.startswith(b"{\\rtf"):
+        return "rtf"
+    return "txt"
+
+
 def _try_redact(
     pdf: bytes | None, terms: list[str] | None, max_pages: int
 ) -> bytes | None:
@@ -1191,9 +1208,11 @@ def build_export(
             continue
         if not blind_review:
             if a.resume_pdf is not None:
-                entries.append((f"as-is/{label}_resume.pdf", a.resume_pdf))
+                ext = _stored_extension(a.resume_pdf)
+                entries.append((f"as-is/{label}_resume.{ext}", a.resume_pdf))
             if a.cover_pdf is not None:
-                entries.append((f"as-is/{label}_cover_letter.pdf", a.cover_pdf))
+                ext = _stored_extension(a.cover_pdf)
+                entries.append((f"as-is/{label}_cover_letter.{ext}", a.cover_pdf))
         if resume_anon is not None:
             entries.append((f"anonymized/{label}_resume.pdf", resume_anon))
         if cover_anon is not None:

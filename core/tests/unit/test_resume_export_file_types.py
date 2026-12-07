@@ -56,9 +56,7 @@ def _applicant(resume: bytes, cover: bytes | None = None) -> Any:
     return ExportApplicant(resume_pdf=resume, cover_pdf=cover, terms=TERMS)
 
 
-@pytest.mark.parametrize(
-    ("data", "ext"), [(TXT, "txt"), (RTF, "rtf"), (DOCX, "docx")]
-)
+@pytest.mark.parametrize(("data", "ext"), [(TXT, "txt"), (RTF, "rtf"), (DOCX, "docx")])
 def test_a_non_pdf_resume_keeps_its_own_extension(data: bytes, ext: str) -> None:
     zf, _ = _build([_applicant(data)])
     names = zf.namelist()
