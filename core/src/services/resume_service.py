@@ -115,21 +115,30 @@ UPDATE resumes SET
     reparse_requested_at = now()
 WHERE id = $1
   AND withdrawn_at IS NULL
-  AND (
-        status = 'failed'
-     OR (status = 'parsed' AND COALESCE((parsed->>'degraded')::bool, false) IS TRUE)
-  )
+  AND status IN ('parsed', 'failed')
 RETURNING id
 """
 
 
-async def reset_for_reparse(conn: DbConn, resume_id: UUID) -> bool:
+async def reset_for_reparse(
+    conn: DbConn,
+    resume_id: UUID,
+    *,
+    actor_kind: str,
+    actor_user_id: UUID | None,
+    actor_service: str | None,
+) -> bool:
     """Reset a résumé to ``'uploaded'`` so ``parse_resume`` can retry it.
 
-    True iff the row was eligible and reset. Eligible = ``failed``, or
-    ``parsed``-but-degraded; never withdrawn, never a clean parse (that would
-    unproject a ranked candidate for nothing), never ``uploaded``/``parsing``
-    (already in flight — the reconciler owns stalls, not this route).
+    True iff the row was eligible and reset. Eligible = any non-withdrawn
+    ``parsed`` or ``failed`` row (PO 2026-12-07: a clean parse is regenerable
+    too); never withdrawn, never ``uploaded``/``parsing`` (already in flight —
+    the reconciler owns stalls, not this route).
+
+    The reset, a PII-free ``reparse_resume`` audit row and a
+    ``resume.unprojected`` outbox event commit in ONE transaction, so a
+    regenerated résumé cannot linger in Neo4j's recall set with its old
+    content while the new parse runs. A refused reset writes nothing.
 
     Reset happens BEFORE enqueue, deliberately — the same race
     ``job_service.clear_parse_failure`` guards against: enqueueing first risks
@@ -148,8 +157,27 @@ async def reset_for_reparse(conn: DbConn, resume_id: UUID) -> bool:
     not parse output, and a successful re-parse overwrites the name/hash
     anyway.
     """
-    row = await conn.fetchrow(_RESET_FOR_REPARSE_SQL, resume_id)
-    return row is not None
+    async with conn.transaction():
+        row = await conn.fetchrow(_RESET_FOR_REPARSE_SQL, resume_id)
+        if row is None:
+            return False
+        await audit_service.record_audit(
+            conn,
+            actor_kind=actor_kind,
+            actor_user_id=actor_user_id,
+            actor_service=actor_service,
+            action="reparse_resume",
+            subject_type="resume",
+            subject_id=resume_id,
+        )
+        await outbox_service.enqueue_outbox(
+            conn,
+            aggregate="resume",
+            aggregate_id=resume_id,
+            event_type="resume.unprojected",
+            payload={},
+        )
+    return True
 
 
 async def encrypt_pii_via_session(

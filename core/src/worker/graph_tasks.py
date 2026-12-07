@@ -153,7 +153,12 @@ async def project_to_graph(ctx: dict[str, Any], batch: int | None = None) -> int
                             resume_id=row["aggregate_id"],
                             payload=payload,
                         )
-                    elif row["event_type"] == "resume.withdrawn":
+                    elif row["event_type"] in (
+                        "resume.withdrawn",
+                        "resume.unprojected",
+                    ):
+                        # `resume.unprojected` (regenerate): same detach; the
+                        # fresh parse re-projects via `resume.parsed`.
                         # ADR-026 (FU-8): the withdrawal un-project exclusion
                         # point — detach the Resume node from Neo4j so it drops
                         # out of the coarse-recall set. Reinstate needs NO new

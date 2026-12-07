@@ -621,9 +621,12 @@ async def get_match_results(resume_id: UUID, db: Db) -> JobMatchResultOut:
     ],
 )
 async def reparse_resume(
-    resume_id: UUID, db: Db, arq: Annotated[ArqRedis, Depends(get_arq)]
+    resume_id: UUID,
+    db: Db,
+    arq: Annotated[ArqRedis, Depends(get_arq)],
+    user: Annotated[User | None, Depends(resolve_user)],
 ) -> ResumeReparseOut:
-    """Re-enqueue ``parse_resume`` for a failed or degraded résumé — the
+    """Re-enqueue ``parse_resume`` for a failed or parsed résumé — the
     résumé side of ``jobs.reparse_job``.
 
     **Why this exists.** On the DTO's real bundle (2026-09-19) 4 of 19 résumé
@@ -633,8 +636,8 @@ async def reparse_resume(
     route — a degraded résumé cannot be recovered without re-upload."
 
     **Eligibility lives in ``resume_service.reset_for_reparse``, not here** —
-    ``failed``, or ``parsed``-but-degraded; never withdrawn, never a clean
-    parse, never already in flight (``uploaded``/``parsing`` — the reconciler
+    any non-withdrawn ``parsed`` or ``failed`` row; never withdrawn, never
+    already in flight (``uploaded``/``parsing`` — the reconciler
     owns stalls). The reset happens BEFORE the enqueue, deliberately: the
     reverse order races a fast worker into wiping its own fresh failure (the
     same race ``job_service.clear_parse_failure`` guards against).
@@ -643,7 +646,14 @@ async def reparse_resume(
     exactly as ``get_resume`` does) purely to pick a plain, state-specific 409
     reason — the reset itself never distinguishes WHY it declined.
     """
-    ok = await resume_service.reset_for_reparse(db, resume_id)
+    actor_kind, actor_user_id, actor_service = actor_fields_from_user(user)
+    ok = await resume_service.reset_for_reparse(
+        db,
+        resume_id,
+        actor_kind=actor_kind,
+        actor_user_id=actor_user_id,
+        actor_service=actor_service,
+    )
     if not ok:
         resume = await resume_service.get_one(db, resume_id)
         if resume.withdrawn_at is not None:
@@ -651,7 +661,7 @@ async def reparse_resume(
         elif resume.status in ("uploaded", "parsing"):
             reason = "a parse is already queued or running"
         else:
-            reason = "résumé parsed cleanly; there is nothing to recover"
+            reason = "résumé changed state concurrently; retry"
         raise HTTPException(status_code=409, detail=reason)
     await arq.enqueue_job("parse_resume", str(resume_id))
     return ResumeReparseOut(id=resume_id, status="queued")
