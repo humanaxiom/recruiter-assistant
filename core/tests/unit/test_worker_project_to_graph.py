@@ -222,6 +222,82 @@ async def test_resume_withdrawn_row_marked_delivered_on_success() -> None:
     assert any("delivered_at" in c[0] and row["id"] in c for c in calls)
 
 
+# ── S1 (DECISION-LOG 2026-12-07): resume.unprojected -> unproject_resume ──
+
+
+@pytest.mark.asyncio
+async def test_dispatches_resume_unprojected_to_unproject_resume() -> None:
+    row = _row(aggregate="resume", event_type="resume.unprojected", payload={})
+    conn = _make_conn([row])
+    ctx = _make_ctx(conn)
+
+    with (
+        patch(
+            "src.worker.graph_tasks._project_job", new_callable=AsyncMock
+        ) as project_job,
+        patch(
+            "src.worker.graph_tasks.project_resume", new_callable=AsyncMock
+        ) as project_resume,
+        patch(
+            "src.worker.graph_tasks.unproject_resume", new_callable=AsyncMock
+        ) as unproject_resume,
+    ):
+        delivered = await project_to_graph(ctx)
+
+    assert delivered == 1
+    unproject_resume.assert_awaited_once()
+    project_job.assert_not_awaited()
+    project_resume.assert_not_awaited()
+    flat = list(unproject_resume.await_args.args) + list(
+        unproject_resume.await_args.kwargs.values()
+    )
+    assert ctx["neo4j"] in flat
+    assert row["aggregate_id"] in flat
+
+
+@pytest.mark.asyncio
+async def test_resume_unprojected_row_marked_delivered_not_unknown(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    row = _row(aggregate="resume", event_type="resume.unprojected", payload={})
+    conn = _make_conn([row])
+    ctx = _make_ctx(conn)
+
+    with (
+        caplog.at_level(logging.WARNING),
+        patch("src.worker.graph_tasks.unproject_resume", new_callable=AsyncMock),
+        patch("src.worker.graph_tasks.project_resume", new_callable=AsyncMock),
+        patch("src.worker.graph_tasks._project_job", new_callable=AsyncMock),
+    ):
+        await project_to_graph(ctx)
+
+    calls = _execute_calls(conn)
+    assert any("delivered_at" in c[0] and row["id"] in c for c in calls)
+    assert "unknown_event_type" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_resume_unprojected_failure_is_recorded_not_delivered() -> None:
+    row = _row(aggregate="resume", event_type="resume.unprojected", payload={})
+    conn = _make_conn([row])
+    ctx = _make_ctx(conn)
+
+    with (
+        patch(
+            "src.worker.graph_tasks.unproject_resume",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("neo4j down"),
+        ),
+        patch("src.worker.graph_tasks.project_resume", new_callable=AsyncMock),
+        patch("src.worker.graph_tasks._project_job", new_callable=AsyncMock),
+    ):
+        delivered = await project_to_graph(ctx)
+
+    assert delivered == 0
+    calls = _execute_calls(conn)
+    assert not any("delivered_at" in c[0] and "attempts" not in c[0] for c in calls)
+
+
 @pytest.mark.asyncio
 async def test_resume_withdrawn_failure_increments_delivery_attempts_not_delivered() -> (  # noqa: E501
     None

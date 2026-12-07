@@ -33,10 +33,17 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 
-from src.api.deps import Role, get_arq, resolve_role
+from src.api.deps import (
+    _DEV_ADMIN_SENTINEL_ID,
+    Role,
+    get_arq,
+    resolve_role,
+    resolve_user,
+)
 from src.api.routes import resumes as resumes_routes
 from src.errors import AppError, NotFoundError
 from src.models.pool import get_db
+from src.schemas.auth import User
 
 # ``ResumeReparseOut`` is imported by name, per the task: fail on ImportError
 # today rather than the test module silently collecting nothing.
@@ -206,9 +213,35 @@ async def test_reset_happens_before_enqueue(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.mark.asyncio
-async def test_reparse_409s_for_a_cleanly_parsed_resume(
+async def test_reparse_of_a_cleanly_parsed_resume_is_202_not_409(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """FLIPPED (was ``..._409s_for_a_cleanly_parsed_resume``, which asserted
+    "nothing to recover"). The PO reversed it — DECISION-LOG 2026-12-07 — a
+    clean parse is regenerable. The route must not second-guess the service's
+    verdict, and must never fetch the row to build a 409 when the reset won."""
+    resume_id = uuid4()
+    reset = AsyncMock(return_value=True)
+    get_one = AsyncMock(return_value=_resume_out(resume_id, status="parsed"))
+    monkeypatch.setattr(resumes_routes.resume_service, "reset_for_reparse", reset)
+    monkeypatch.setattr(resumes_routes.resume_service, "get_one", get_one)
+    arq = MagicMock(enqueue_job=AsyncMock())
+    app = _build_app(_mock_conn(), arq=arq)
+    async with await _client(app) as client:
+        resp = await client.post(f"/resumes/{resume_id}/reparse")
+    assert resp.status_code == 202
+    assert resp.json() == {"id": str(resume_id), "status": "queued"}
+    arq.enqueue_job.assert_awaited_once_with("parse_resume", str(resume_id))
+    get_one.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reparse_losing_a_race_on_a_parsed_row_never_says_nothing_to_recover(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If the reset declines a non-withdrawn ``parsed`` row (a concurrent
+    reset won), the 409 must not use the retired "nothing to recover" reason:
+    there is always something to regenerate now."""
     resume_id = uuid4()
     monkeypatch.setattr(
         resumes_routes.resume_service,
@@ -225,8 +258,66 @@ async def test_reparse_409s_for_a_cleanly_parsed_resume(
     async with await _client(app) as client:
         resp = await client.post(f"/resumes/{resume_id}/reparse")
     assert resp.status_code == 409
-    assert "nothing to recover" in resp.json()["detail"].lower()
+    assert "nothing to recover" not in resp.json()["detail"].lower()
     arq.enqueue_job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reparse_passes_the_session_user_as_the_audit_actor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resume_id = uuid4()
+    user = User(
+        id=uuid4(),
+        cas_username="alice",
+        display_name="alice",
+        email=None,
+        role="recruiter",
+        active=True,
+        created_at=_NOW,
+        last_seen_at=_NOW,
+    )
+    reset = AsyncMock(return_value=True)
+    monkeypatch.setattr(resumes_routes.resume_service, "reset_for_reparse", reset)
+    app = _build_app(_mock_conn(), role=Role.RECRUITER)
+    app.dependency_overrides[resolve_user] = lambda: user
+    async with await _client(app) as client:
+        resp = await client.post(f"/resumes/{resume_id}/reparse")
+    assert resp.status_code == 202
+    kwargs = reset.await_args.kwargs
+    assert kwargs["actor_kind"] == "user"
+    assert kwargs["actor_user_id"] == user.id
+    assert kwargs["actor_service"] is None
+
+
+@pytest.mark.asyncio
+async def test_reparse_by_the_dev_anonymous_identity_audits_as_a_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The CAS-off synthetic identity is not a ``users`` row; recording it as
+    ``actor_kind='user'`` would violate the audit FK (deps.actor_fields)."""
+    resume_id = uuid4()
+    sentinel = User(
+        id=_DEV_ADMIN_SENTINEL_ID,
+        cas_username="dev-anonymous",
+        display_name="dev-anonymous",
+        email=None,
+        role="admin",
+        active=True,
+        created_at=_NOW,
+        last_seen_at=_NOW,
+    )
+    reset = AsyncMock(return_value=True)
+    monkeypatch.setattr(resumes_routes.resume_service, "reset_for_reparse", reset)
+    app = _build_app(_mock_conn(), role=Role.ADMIN)
+    app.dependency_overrides[resolve_user] = lambda: sentinel
+    async with await _client(app) as client:
+        resp = await client.post(f"/resumes/{resume_id}/reparse")
+    assert resp.status_code == 202
+    kwargs = reset.await_args.kwargs
+    assert kwargs["actor_kind"] == "service"
+    assert kwargs["actor_user_id"] is None
+    assert kwargs["actor_service"] == "dev-anonymous"
 
 
 @pytest.mark.asyncio
