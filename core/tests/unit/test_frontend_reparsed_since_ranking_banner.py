@@ -233,6 +233,26 @@ def test_v2_shortlist_tab_shows_the_banner(
     assert _words(banner) == expected
 
 
+@pytest.mark.parametrize("n", [0, 3])
+def test_v2_shortlist_tab_rows_stay_inside_an_ordered_list(
+    monkeypatch: Any, client: Any, n: int
+) -> None:
+    """S2's green commit typed the list's opening tag as ``<olstyle=...>``: the
+    banner tests passed while every ranked row lost its ``<ol>`` (and its
+    list-style reset). The rows must still sit inside one ``<ol>``."""
+    _install_v2(monkeypatch, n)
+
+    root = _get_tab(client)
+
+    tab = dom.tab_root(root, "shortlist")
+    assert tab is not None
+    lists = tab.find_all("ol")
+    assert len(lists) == 1
+    rows = tab.find_all("li", {"data-shortlist-row": None})
+    assert rows
+    assert all(row.within(lists[0]) for row in rows)
+
+
 def test_v2_shortlist_tab_has_no_banner_at_zero(monkeypatch: Any, client: Any) -> None:
     spy = _install_v2(monkeypatch, 0)
 
