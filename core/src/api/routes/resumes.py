@@ -24,6 +24,7 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
     status,
@@ -426,19 +427,32 @@ async def withdraw_resume(
 async def reinstate_resume(
     resume_id: UUID,
     db: Db,
+    request: Request,
     user: Annotated[User | None, Depends(resolve_user)],
 ) -> ResumeOut:
     """Re-enter a withdrawn résumé into the ranking pool (REPLAYS its stored
     embeddings — never re-embeds; ADR-026 decision 1). Symmetric with
     ``withdraw``: idempotent, admin/recruiter only, response via
-    ``resume_service.get_one``'s redaction boundary."""
+    ``resume_service.get_one``'s redaction boundary.
+
+    Only a payload newer than the row's last reset is replayed. When there is
+    none and the row is cleanly parsed, the service resets it for a re-parse
+    and, once that has committed, calls back here to enqueue ``parse_resume``.
+    The arq pool is fetched only in that rare case (``get_arq`` directly, not
+    as a dependency), so an ordinary reinstate never needs Redis.
+    """
     actor_kind, actor_user_id, actor_service = actor_fields_from_user(user)
+
+    async def _enqueue_parse(rid: UUID) -> None:
+        await get_arq(request).enqueue_job("parse_resume", str(rid))
+
     await resume_service.reinstate_resume(
         db,
         resume_id,
         actor_kind=actor_kind,
         actor_user_id=actor_user_id,
         actor_service=actor_service,
+        enqueue_parse=_enqueue_parse,
     )
     return await resume_service.get_one(db, resume_id)
 
@@ -668,6 +682,20 @@ async def reparse_resume(
     return ResumeReparseOut(id=resume_id, status="queued")
 
 
+async def _read_capped(upload: UploadFile) -> bytes:
+    """Read an upload, but never more than the cap plus one byte.
+
+    ``await upload.read()`` pulls the WHOLE body into memory before any size
+    check runs (security review F2). One byte past the cap is enough to know
+    the file is oversize, so refuse with 413 without reading the rest.
+    """
+    cap = resume_service.MAX_UPLOAD_BYTES
+    data = await upload.read(cap + 1)
+    if len(data) > cap:
+        raise FileRejectedError(f"file is larger than the {cap}-byte cap")
+    return data
+
+
 @router.post(
     "/resumes/{resume_id}/replace",
     status_code=status.HTTP_202_ACCEPTED,
@@ -697,14 +725,14 @@ async def replace_resume(
     if cover_letter_file is not None:
         cover_file = (
             cover_letter_file.filename or "cover_letter",
-            await cover_letter_file.read(),
+            await _read_capped(cover_letter_file),
         )
     try:
         await resume_service.replace_resume_file(
             db,
             blob_store,
             resume_id,
-            file=(file.filename or "upload", await file.read()),
+            file=(file.filename or "upload", await _read_capped(file)),
             consent_acknowledged=consent_acknowledged.strip().lower() == "true",
             cover_letter_file=cover_file,
             cover_letter_text=cover_letter_text,

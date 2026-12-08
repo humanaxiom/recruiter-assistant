@@ -668,6 +668,10 @@ async def parse_resume(  # noqa: PLR0911 — each error path gets a distinct ret
                 actor_service="worker",
             )
             if not reset_ok:
+                # The route stamped this row "queued" but nothing will run
+                # for it now (withdrawn meanwhile). Drop the stamp, or the row
+                # reads "re-parse queued" forever.
+                await resume_service.clear_reparse_stamp(conn, resume_id)
                 log.info("parse_resume.regenerate_stale resume_id=%s", resume_id_str)
                 return "stale"
         meta = await conn.fetchrow(_RESUME_META_SQL, resume_id)

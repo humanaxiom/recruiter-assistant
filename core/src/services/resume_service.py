@@ -22,6 +22,7 @@ import datetime as dt
 import hashlib
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -65,6 +66,8 @@ _MAX_REASON_CHARS = 1000
 # Matches src/pipeline/parsing/extract.py's per-document cap — the upload
 # boundary must not accept anything the extractor would reject anyway.
 _MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+# Public name for the route layer, which caps what it READS to this + 1.
+MAX_UPLOAD_BYTES = _MAX_UPLOAD_BYTES
 
 _EXT_MIME: dict[str, str] = {
     "pdf": MIME_PDF,
@@ -181,6 +184,28 @@ async def reset_for_reparse(
             payload={},
         )
     return True
+
+
+# Un-queue a still-parsed row whose lazy regenerate the worker refused. The
+# reconciler never selects a ``parsed`` row, so a stamp left behind would read
+# "re-parse queued" forever and make every later Re-parse all skip the row as
+# already queued. Resetting the stamp to ``parsed_at`` makes it "not queued".
+_CLEAR_REPARSE_STAMP_SQL = (
+    "UPDATE resumes SET reparse_requested_at = parsed_at "
+    "WHERE id = $1 AND status = 'parsed' AND reparse_requested_at > parsed_at"
+)
+
+
+async def clear_reparse_stamp(conn: DbConn, resume_id: UUID) -> bool:
+    """Clear a lazy Re-parse all stamp on a row that is still ``parsed``.
+
+    Called by the worker when ``reset_for_reparse`` refused (the row was
+    withdrawn after the route stamped it). A row that is in flight or failed
+    is left alone: those states have their own owner (the parse itself or the
+    reconciler). Returns whether a stamp was cleared.
+    """
+    result = await conn.execute(_CLEAR_REPARSE_STAMP_SQL, resume_id)
+    return bool(result.endswith(" 1"))
 
 
 @dataclass(frozen=True)
@@ -641,7 +666,10 @@ _LIST_SQL_BASE = (
     "work_authorization, "
     # S4: a parsed row whose re-parse was requested after it last parsed. The
     # OUTER COALESCE is essential: a NULL stamp makes the comparison NULL.
-    "COALESCE(status = 'parsed' AND reparse_requested_at > "
+    # A withdrawn row is never queued: nothing will run for it (the worker
+    # refuses a withdrawn regenerate).
+    "COALESCE(status = 'parsed' AND withdrawn_at IS NULL AND "
+    "reparse_requested_at > "
     "COALESCE(parsed_at, '-infinity'::timestamptz), false) AS reparse_queued "
     "FROM resumes WHERE job_id = $1"
 )
@@ -980,7 +1008,20 @@ _LAST_PARSED_PAYLOAD_SQL = (
     "SELECT payload FROM outbox "
     "WHERE aggregate_id = $1 AND event_type = 'resume.parsed' "
     "AND delivered_at IS NOT NULL "
+    # Only a payload NEWER than the aggregate's latest reset
+    # (``resume.unprojected``) describes the current document. An older one is
+    # the pre-regenerate / pre-Replace document and must never be re-projected.
+    "AND id > COALESCE((SELECT max(id) FROM outbox "
+    "WHERE aggregate_id = $1 AND event_type = 'resume.unprojected'), 0) "
     "ORDER BY delivered_at DESC, id DESC LIMIT 1"
+)
+
+# A cleanly parsed (non-degraded, non-null ``parsed``) row, read inside the
+# reinstate transaction to decide whether a missing payload means "re-parse".
+_REINSTATE_CLEAN_PARSED_SQL = (
+    "SELECT 1 FROM resumes WHERE id = $1 AND status = 'parsed' "
+    "AND parsed IS NOT NULL "
+    "AND COALESCE((parsed->>'degraded')::bool, false) IS NOT TRUE"
 )
 
 # The five lifecycle buckets partition the job's résumés, PLUS a SIXTH
@@ -1056,25 +1097,40 @@ async def reinstate_resume(
     actor_kind: str,
     actor_user_id: UUID | None,
     actor_service: str | None,
+    enqueue_parse: Callable[[UUID], Awaitable[None]] | None = None,
 ) -> bool:
     """Re-enter a withdrawn résumé into the ranking pool (ADR-026 decision 1).
 
-    REPLAYS the last delivered ``resume.parsed`` payload — it never re-embeds
-    (no ``llm``/``embedder`` parameter, mirroring ``project_resume``'s ADR-008
-    guarantee). The existing drainer branch re-projects that byte-identical
-    payload, restoring identical recall. Idempotent via the guarded UPDATE
-    (``WHERE withdrawn_at IS NOT NULL``): a non-withdrawn résumé is a quiet
-    no-op. A résumé withdrawn before it was ever parsed has no payload to
-    replay, so the columns are cleared and the reinstatement is audited, but
-    no ``resume.parsed`` event is enqueued.
+    REPLAYS the last delivered ``resume.parsed`` payload that is NEWER than the
+    aggregate's latest ``resume.unprojected`` — it never re-embeds (no
+    ``llm``/``embedder`` parameter, mirroring ``project_resume``'s ADR-008
+    guarantee). An older payload describes the document a Regenerate or Replace
+    has since superseded, and replaying it would project the OLD skills while
+    Postgres holds the new document.
 
-    Raises ``NotFoundError`` for a résumé id that does not exist at all.
-    Returns whether the reinstatement actually applied.
+    When nothing qualifies:
+
+    * a cleanly parsed, non-degraded row would silently fall out of ranking
+      (its parse ran while it was withdrawn, so projection was skipped). It is
+      reset for a re-parse in the same transaction (reset, audit,
+      ``resume.unprojected``) and, once that has committed, ``enqueue_parse``
+      is awaited so the fresh parse projects normally. Without a callback the
+      row is simply left ``uploaded``; the stalled-parse reconciler queues it
+      after its grace period;
+    * a degraded or failed row stays out of ranking, which is correct;
+    * a row withdrawn before it was ever parsed (``uploaded``/``parsing``)
+      re-enters through its own queued parse.
+
+    Idempotent via the guarded UPDATE (``WHERE withdrawn_at IS NOT NULL``): a
+    non-withdrawn résumé is a quiet no-op. Raises ``NotFoundError`` for a
+    résumé id that does not exist at all. Returns whether the reinstatement
+    actually applied.
     """
     exists = await conn.fetchval(_RESUME_EXISTS_SQL, resume_id)
     if exists is None:
         raise NotFoundError(f"resume {resume_id} not found", resume_id=str(resume_id))
 
+    needs_parse = False
     async with conn.transaction():
         result = await conn.execute(_REINSTATE_SQL, resume_id)
         if not result.endswith(" 1"):
@@ -1099,6 +1155,24 @@ async def reinstate_resume(
                 aggregate_id=resume_id,
                 event_type="resume.parsed",
                 payload=payload,
+            )
+        elif await conn.fetchval(_REINSTATE_CLEAN_PARSED_SQL, resume_id) is not None:
+            needs_parse = await reset_for_reparse(
+                conn,
+                resume_id,
+                actor_kind=actor_kind,
+                actor_user_id=actor_user_id,
+                actor_service=actor_service,
+            )
+    if needs_parse and enqueue_parse is not None:
+        try:
+            await enqueue_parse(resume_id)
+        except Exception:  # noqa: BLE001 - the reinstate has committed
+            logger.warning(
+                "reinstate: could not enqueue the re-parse for %s; the stalled-parse "
+                "reconciler will pick the row up",
+                resume_id,
+                exc_info=True,
             )
     return True
 
@@ -1390,6 +1464,12 @@ _REPLACE_DEDUP_SQL = (
     "SELECT id FROM resumes WHERE job_id = $1 AND sha256 = $2 AND id <> $3"
 )
 
+# ``upload_resumes`` points EVERY row of a batch at one singular cover blob, so
+# the old cover key may still be in use by a sibling row.
+_REPLACE_COVER_SHARED_SQL = (
+    "SELECT 1 FROM resumes WHERE cover_letter_blob_key = $1 AND id <> $2 LIMIT 1"
+)
+
 _REPLACE_UPDATE_SQL = """
 UPDATE resumes SET
     blob_key = $2,
@@ -1475,6 +1555,7 @@ async def replace_resume_file(
     cover_replaced = cover_payload is not None or cover_letter_text is not None
 
     put_keys: list[str] = []
+    old_cover_shared = False
     try:
         await blob_store.put(new_key, data, content_type=mime)
         put_keys.append(new_key)
@@ -1506,6 +1587,15 @@ async def replace_resume_file(
             if await conn.fetchval(_REPLACE_DEDUP_SQL, row["job_id"], sha, resume_id):
                 raise ConflictError(
                     "this file was already uploaded for this job as another résumé"
+                )
+            if cover_replaced and row["cover_letter_blob_key"] is not None:
+                old_cover_shared = (
+                    await conn.fetchval(
+                        _REPLACE_COVER_SHARED_SQL,
+                        row["cover_letter_blob_key"],
+                        resume_id,
+                    )
+                    is not None
                 )
             encrypted_cover: bytes | None = None
             if cover_letter_text is not None:
@@ -1558,5 +1648,7 @@ async def replace_resume_file(
         raise
 
     await _best_effort_delete(blob_store, row["blob_key"])
-    if cover_replaced:
+    # A cover blob a sibling row of the same upload batch still references must
+    # survive (security review F1); only the last reference deletes it.
+    if cover_replaced and not old_cover_shared:
         await _best_effort_delete(blob_store, row["cover_letter_blob_key"])
