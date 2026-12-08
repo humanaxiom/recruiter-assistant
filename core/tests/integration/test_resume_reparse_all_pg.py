@@ -53,7 +53,7 @@ from src.schemas import (
     ResumeSkillDetail,
     ResumeSkillDetails,
 )
-from src.services import shortlist_service
+from src.services import outbox_service, resume_service, shortlist_service
 from src.storage.blob_store import BlobStore
 from src.worker import reconcile
 from src.worker.resume_tasks import parse_resume
@@ -439,6 +439,15 @@ async def test_the_out_of_date_marker_counts_a_row_the_moment_it_is_stamped(
     resp, _ = await _reparse_all(pg_pool, job_id)
     assert resp.json()["queued"] == 2
     async with pg_pool.acquire() as conn:
+        # REVIEW FIX D (deliberate spec change): a stamped row is only QUEUED,
+        # its old parse is still the current one, so it is not "re-parsed since
+        # the ranking" yet. It counts once its re-parse has finished.
+        assert await shortlist_service.count_reparsed_since_ranking(conn, job_id) == 0
+        await conn.execute(
+            "UPDATE resumes SET parsed_at = now() "
+            "WHERE job_id = $1 AND reparse_requested_at IS NOT NULL",
+            job_id,
+        )
         assert await shortlist_service.count_reparsed_since_ranking(conn, job_id) == 2
 
 
@@ -616,3 +625,75 @@ async def test_worker_skips_a_row_already_in_flight_without_exception(
     llm.chat_json.assert_not_awaited()
     assert (await _row(pg_pool, rid))["status"] == "parsing"
     assert await _outbox(pg_pool, rid) == []
+
+
+# ── review fix C: a refused regenerate must not leave "re-parse queued" ────
+
+
+async def _list_item(pool: asyncpg.Pool, job_id: uuid.UUID, rid: uuid.UUID) -> Any:
+    with patch(
+        "src.services.pii.get_settings", return_value=SimpleNamespace(pii_key=PII_KEY)
+    ):
+        async with pool.acquire() as conn:
+            items = await resume_service.list_for_job(conn, job_id=job_id)
+    (item,) = [i for i in items if i.id == rid]
+    return item
+
+
+async def _seed_delivered_payload(pool: asyncpg.Pool, rid: uuid.UUID) -> None:
+    """A delivered ``resume.parsed`` so a reinstate replays it (the row was
+    projected before it was withdrawn), keeping this test about the stamp."""
+    async with pool.acquire() as conn:
+        await outbox_service.enqueue_outbox(
+            conn,
+            aggregate="resume",
+            aggregate_id=rid,
+            event_type="resume.parsed",
+            payload={"marker": "projected"},
+        )
+        await conn.execute("UPDATE outbox SET delivered_at = now()")
+
+
+@pytest.mark.asyncio
+async def test_a_withdrawn_after_stamp_row_is_not_reported_queued_and_can_be_requeued(
+    pg_pool: asyncpg.Pool, blob_store: BlobStore
+) -> None:
+    rid = await _stamped_resume(pg_pool, blob_store)
+    job_id = (await _row(pg_pool, rid))["job_id"]
+    await _seed_delivered_payload(pg_pool, rid)
+    async with pg_pool.acquire() as conn:
+        await conn.execute("UPDATE resumes SET withdrawn_at = now() WHERE id = $1", rid)
+
+    # a withdrawn row is never "re-parse queued" (nothing will run for it)
+    assert (await _list_item(pg_pool, job_id, rid)).reparse_queued is False
+
+    # the worker refuses the regenerate; the stamp must not outlive the refusal
+    assert await _run(pg_pool, blob_store, rid) == "stale"
+    row = await _row(pg_pool, rid)
+    assert row["status"] == "parsed"
+    assert row["reparse_requested_at"] <= row["parsed_at"]
+
+    async with pg_pool.acquire() as conn:
+        await resume_service.reinstate_resume(
+            conn,
+            rid,
+            actor_kind="service",
+            actor_user_id=None,
+            actor_service="test",
+        )
+    assert (await _row(pg_pool, rid))["status"] == "parsed"
+    assert (await _list_item(pg_pool, job_id, rid)).reparse_queued is False
+
+    resp, arq = await _reparse_all(pg_pool, job_id)
+    assert resp.json()["queued"] == 1
+    assert resp.json()["skipped_already_queued"] == 0
+    arq.enqueue_job.assert_awaited_once_with("parse_resume", str(rid), True)
+
+
+@pytest.mark.asyncio
+async def test_a_stamped_withdrawn_row_is_not_reported_queued_even_before_the_worker(
+    pg_pool: asyncpg.Pool, blob_store: BlobStore
+) -> None:
+    rid = await _stamped_resume(pg_pool, blob_store, withdrawn_at=_T0)
+    job_id = (await _row(pg_pool, rid))["job_id"]
+    assert (await _list_item(pg_pool, job_id, rid)).reparse_queued is False

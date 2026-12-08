@@ -272,4 +272,54 @@ async def test_a_reset_after_a_shortlist_makes_the_count_one(
         )
     assert result is True
 
+    # REVIEW FIX D (deliberate spec change): the row is only QUEUED after the
+    # reset (status 'uploaded'), so it is not counted yet. It counts once its
+    # re-parse has finished.
+    assert await _count(pg_pool, job_id) == 0
+    async with pg_pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE resumes SET status = 'parsed', parsed = '{\"degraded\": false}', "
+            "parsed_at = now() WHERE id = $1",
+            resume_id,
+        )
+    assert await _count(pg_pool, job_id) == 1
+
+
+# ── review fix D: a row that is only queued or in flight is not counted ────
+
+
+async def _set(pool: asyncpg.Pool, resume_id: uuid.UUID, sql: str, *args: Any) -> None:
+    async with pool.acquire() as conn:
+        await conn.execute(f"UPDATE resumes SET {sql} WHERE id = $1", resume_id, *args)
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_is_only_stamped_is_not_counted_until_it_is_parsed_again(
+    pg_pool: asyncpg.Pool,
+) -> None:
+    job_id = await _insert_job(pg_pool)
+    rid = await _insert_resume(pg_pool, job_id, reparse_requested_at=_AFTER)
+    await _insert_shortlist_entry(pg_pool, job_id, rid)
+    # Re-parse all stamped it (_AFTER > _GENERATED) but the OLD parse is still
+    # the current one: parsed_at is before the stamp.
+    await _set(pg_pool, rid, "parsed_at = $2", _BEFORE)
+    assert await _count(pg_pool, job_id) == 0
+
+    # The re-parse finishes: parsed_at is now after both the stamp and the
+    # shortlist.
+    await _set(pg_pool, rid, "parsed_at = $2", _AFTER + dt.timedelta(minutes=5))
+    assert await _count(pg_pool, job_id) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["uploaded", "parsing"])
+async def test_a_row_in_flight_is_not_counted(
+    pg_pool: asyncpg.Pool, status: str
+) -> None:
+    job_id = await _insert_job(pg_pool)
+    rid = await _insert_resume(pg_pool, job_id, reparse_requested_at=_AFTER)
+    other = await _insert_resume(pg_pool, job_id, reparse_requested_at=_AFTER)
+    await _insert_shortlist_entry(pg_pool, job_id, other)
+    await _set(pg_pool, rid, "status = $2::resume_status, parsed_at = NULL", status)
+    # only the finished one counts
     assert await _count(pg_pool, job_id) == 1

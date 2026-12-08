@@ -156,3 +156,18 @@ async def test_a_blob_written_moments_ago_is_inside_the_grace_window(
 
     findings = await doctor.run_checks(pg=pg_pool, neo4j=_neo(), blob_store=store)
     assert not [f for f in findings if f.check == _CHECK]
+
+
+@pytest.mark.asyncio
+async def test_a_cover_blob_shared_by_two_rows_is_not_an_orphan(
+    pg_pool: asyncpg.Pool, tmp_path: Path
+) -> None:
+    """``upload_resumes`` points every row of a batch at ONE cover blob."""
+    store = BlobStore(str(tmp_path))
+    job = await _job(pg_pool)
+    shared = await _put(store, _ck())
+    await _resume(pg_pool, job, await _put(store, _rk()), shared)
+    await _resume(pg_pool, job, await _put(store, _rk()), shared)
+
+    findings = await doctor.run_checks(pg=pg_pool, neo4j=_neo(), blob_store=store)
+    assert not [f for f in findings if f.check == _CHECK]

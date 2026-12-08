@@ -48,7 +48,7 @@ from src.models.ddl import init_schema
 from src.models.pool import get_db
 from src.pipeline.parsing import MIME_TXT
 from src.services import resume_service, shortlist_service
-from src.storage.blob_store import BlobStore, get_blob_store
+from src.storage.blob_store import BlobNotFound, BlobStore, get_blob_store
 
 TEST_PII_KEY = "integration-test-pii-key-do-not-use-in-prod"
 _OLD_NAME = "old-testy-mctestface.txt"
@@ -837,4 +837,67 @@ async def test_a_replace_after_a_shortlist_marks_it_out_of_date(
     assert resp.status_code == 202
 
     async with pg_pool.acquire() as conn:
+        # REVIEW FIX D (deliberate spec change): the replaced row is only
+        # queued (status 'uploaded'); it counts once its parse has finished.
+        assert await shortlist_service.count_reparsed_since_ranking(conn, job_id) == 0
+        await conn.execute(
+            "UPDATE resumes SET status = 'parsed', parsed = '{\"degraded\": false}', "
+            "parsed_at = now() WHERE id = $1",
+            rid,
+        )
         assert await shortlist_service.count_reparsed_since_ranking(conn, job_id) == 1
+
+
+# ── review fix A: a cover letter shared by a batch survives one row's Replace ─
+
+
+@pytest.mark.asyncio
+async def test_replacing_one_row_keeps_the_cover_blob_its_sibling_still_uses(
+    pg_pool: asyncpg.Pool, store: BlobStore
+) -> None:
+    """``upload_resumes`` stores ONE cover blob and points every row of a
+    multi-résumé batch at it. Replacing a cover on one row must not delete the
+    blob while another row still references it (security review F1)."""
+    job_id = await _insert_job(pg_pool)
+    async with pg_pool.acquire() as conn:
+        results = await resume_service.upload_resumes(
+            conn,
+            store,
+            job_id=job_id,
+            files=[
+                ("first.txt", b"First candidate, backend engineer.\n"),
+                ("second.txt", b"Second candidate, data engineer.\n"),
+            ],
+            consent_acknowledged=True,
+            cover_letter_file=("cover.txt", _OLD_COVER),
+        )
+        assert [r.outcome for r in results] == ["accepted", "accepted"]
+        first, second = (r.resume_id for r in results)
+        await conn.execute(
+            "UPDATE resumes SET status = 'parsed', parsed = '{\"degraded\": false}', "
+            "parsed_at = now() WHERE job_id = $1",
+            job_id,
+        )
+    shared = (await _row(pg_pool, first))["cover_letter_blob_key"]
+    assert shared is not None
+    assert (await _row(pg_pool, second))["cover_letter_blob_key"] == shared
+
+    resp = await _post(
+        _build_app(pg_pool, store, _arq()), first, cover_text="A new pasted cover."
+    )
+    assert resp.status_code == 202, resp.text
+
+    assert (await _row(pg_pool, first))["cover_letter_blob_key"] is None
+    assert (await _row(pg_pool, second))["cover_letter_blob_key"] == shared
+    assert await store.get(shared) == _OLD_COVER
+
+    # once the LAST referencing row is replaced the blob really is deleted
+    resp = await _post(
+        _build_app(pg_pool, store, _arq()),
+        second,
+        data=b"Second candidate, now with a new file.\n",
+        cover_text="Another pasted cover.",
+    )
+    assert resp.status_code == 202, resp.text
+    with pytest.raises(BlobNotFound):
+        await store.get(shared)

@@ -37,7 +37,7 @@ import io
 import zipfile
 from collections.abc import AsyncIterator
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -550,4 +550,48 @@ async def test_a_bad_cover_file_refuses_the_whole_request_before_any_blob_write(
     async with _client(app) as client:
         resp = await _post(client, uuid4(), cover_file=(name, data, "text/plain"))
     assert resp.status_code == 422
+    _assert_untouched(conn, store, arq)
+
+
+# ── review fix E: the cap is enforced WHILE reading, not after ─────────────
+
+
+def _spy_upload_reads(sizes: list[int | None]) -> Any:
+    """Record the ``size`` every ``UploadFile.read`` is called with."""
+    from starlette.datastructures import UploadFile as _UploadFile
+
+    original = _UploadFile.read
+
+    async def _spy(self: Any, size: int | None = -1) -> bytes:
+        sizes.append(size)
+        data: bytes = await original(self, size)
+        return data
+
+    return patch.object(_UploadFile, "read", _spy)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("which", ["file", "cover"])
+async def test_an_oversize_upload_is_refused_without_reading_the_whole_body(
+    which: str,
+) -> None:
+    """Security review F2: ``await file.read()`` pulled the entire body into
+    memory before the 10 MiB cap was checked. The route must ask for at most
+    ``cap + 1`` bytes, which is enough to tell "over", and answer 413."""
+    conn, store = _mock_conn(), _mock_store()
+    arq = MagicMock(enqueue_job=AsyncMock())
+    app = _build_app(conn, store=store, arq=arq)
+    big = b"a" * (_MAX + 1)
+    sizes: list[int | None] = []
+    with _spy_upload_reads(sizes):
+        async with _client(app) as client:
+            if which == "file":
+                resp = await _post(client, uuid4(), file=("big.txt", big, "text/plain"))
+            else:
+                resp = await _post(
+                    client, uuid4(), cover_file=("cover.txt", big, "text/plain")
+                )
+    assert resp.status_code == 413
+    assert sizes, "the route must read the upload"
+    assert all(s == _MAX + 1 for s in sizes), sizes
     _assert_untouched(conn, store, arq)
