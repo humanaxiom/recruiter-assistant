@@ -180,6 +180,113 @@ async def reset_for_reparse(
     return True
 
 
+@dataclass(frozen=True)
+class ReparseAllResult:
+    """Outcome of :func:`stamp_reparse_all`: the ids to enqueue plus counts of
+    the rows deliberately left alone."""
+
+    queued_ids: list[UUID]
+    skipped_in_flight: int
+    skipped_withdrawn: int
+    skipped_already_queued: int
+
+
+# Stamp-and-return in ONE statement. The CTE locks the eligible rows
+# (``FOR UPDATE``, id-ordered so two concurrent batches cannot deadlock) and
+# the UPDATE touches ONLY ``reparse_requested_at``: status, the old parse and
+# its projection stay exactly as they were until the worker picks the row up
+# and runs ``reset_for_reparse`` (lazy reset). "Already queued" is a PARSED row
+# stamped after its parse; a failed row is always eligible.
+_STAMP_REPARSE_ALL_SQL = """
+WITH eligible AS (
+    SELECT id FROM resumes
+    WHERE job_id = $1
+      AND withdrawn_at IS NULL
+      AND status IN ('parsed', 'failed')
+      -- COALESCE: a never-re-parsed row has a NULL stamp, and NOT (NULL) would
+      -- silently drop it from the batch.
+      AND NOT (
+          status = 'parsed'
+          AND COALESCE(
+              reparse_requested_at > COALESCE(parsed_at, '-infinity'::timestamptz),
+              false
+          )
+      )
+    ORDER BY id
+    FOR UPDATE
+)
+UPDATE resumes SET reparse_requested_at = now()
+WHERE id IN (SELECT id FROM eligible)
+RETURNING id
+"""
+
+# Everything of the job NOT stamped above, bucketed by the skip precedence:
+# withdrawn beats everything, then uploaded/parsing is in flight, and any
+# non-withdrawn parsed row that was not stamped can only be already queued.
+_REPARSE_ALL_SKIPS_SQL = """
+SELECT
+    count(*) FILTER (WHERE withdrawn_at IS NOT NULL) AS withdrawn,
+    count(*) FILTER (
+        WHERE withdrawn_at IS NULL AND status IN ('uploaded', 'parsing')
+    ) AS in_flight,
+    count(*) FILTER (
+        WHERE withdrawn_at IS NULL AND status = 'parsed'
+    ) AS already_queued
+FROM resumes
+WHERE job_id = $1 AND id <> ALL($2::uuid[])
+"""
+
+
+async def stamp_reparse_all(
+    conn: DbConn,
+    job_id: UUID,
+    *,
+    actor_kind: str,
+    actor_user_id: UUID | None,
+    actor_service: str | None,
+) -> ReparseAllResult:
+    """Mark every eligible résumé of ``job_id`` as wanting a re-parse.
+
+    Lazy: only ``reparse_requested_at`` is stamped, so a queued row keeps its
+    status, its old parse and its graph projection (it keeps ranking) until the
+    worker's ``parse_resume(id, True)`` runs the S1 reset. One transaction:
+    the stamp, the skip counts and ONE counts-only ``reparse_all_resumes``
+    audit row (subject = the job). No outbox row, no status change.
+
+    Raises ``NotFoundError`` for an unknown job.
+    """
+    async with conn.transaction():
+        if await conn.fetchval(_JOB_EXISTS_SQL, job_id) is None:
+            raise NotFoundError(f"job {job_id} not found", job_id=str(job_id))
+        stamped = await conn.fetch(_STAMP_REPARSE_ALL_SQL, job_id)
+        queued_ids: list[UUID] = [r["id"] for r in stamped]
+        skips = await conn.fetchrow(_REPARSE_ALL_SKIPS_SQL, job_id, queued_ids)
+        if skips is None:  # pragma: no cover - an aggregate always yields a row
+            raise RuntimeError("reparse-all skip count returned no row")
+        result = ReparseAllResult(
+            queued_ids=queued_ids,
+            skipped_in_flight=int(skips["in_flight"]),
+            skipped_withdrawn=int(skips["withdrawn"]),
+            skipped_already_queued=int(skips["already_queued"]),
+        )
+        await audit_service.record_audit(
+            conn,
+            actor_kind=actor_kind,
+            actor_user_id=actor_user_id,
+            actor_service=actor_service,
+            action="reparse_all_resumes",
+            subject_type="job",
+            subject_id=job_id,
+            details={
+                "queued": len(queued_ids),
+                "skipped_in_flight": result.skipped_in_flight,
+                "skipped_withdrawn": result.skipped_withdrawn,
+                "skipped_already_queued": result.skipped_already_queued,
+            },
+        )
+    return result
+
+
 async def encrypt_pii_via_session(
     conn: DbConn, candidate: CandidateInfo
 ) -> EncryptedPii:

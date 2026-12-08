@@ -636,9 +636,16 @@ async def _embed_batched(
 
 
 async def parse_resume(  # noqa: PLR0911 — each error path gets a distinct return
-    ctx: dict[str, Any], resume_id_str: str
+    ctx: dict[str, Any], resume_id_str: str, regenerate: bool = False
 ) -> str:
     """Parse one résumé end to end and enqueue its projection event.
+
+    ``regenerate=True`` (re-parse all, lazy) first runs the S1 reset
+    (``reset_for_reparse``: reset + audit + ``resume.unprojected``) on the
+    FIRST try only. On an arq retry (``job_try > 1``) the row is already
+    ``uploaded``/``parsing`` from try 1, the reset would refuse, and the normal
+    claim path (which treats an already-``parsing`` row as a retry) takes over.
+    A refused reset (withdrawn or in flight meanwhile) returns ``"stale"``.
 
     Returns one of: ``"parsed"``, ``"missing"``, ``"stale"``, ``"failed"``.
     """
@@ -650,6 +657,19 @@ async def parse_resume(  # noqa: PLR0911 — each error path gets a distinct ret
     resume_id = UUID(resume_id_str)
 
     async with pool.acquire() as conn:
+        # The reset precedes the meta read: the status gate below must see the
+        # post-reset 'uploaded' row, not the 'parsed' one it started as.
+        if regenerate and ctx.get("job_try", 1) == 1:
+            reset_ok = await resume_service.reset_for_reparse(
+                conn,
+                resume_id,
+                actor_kind="service",
+                actor_user_id=None,
+                actor_service="worker",
+            )
+            if not reset_ok:
+                log.info("parse_resume.regenerate_stale resume_id=%s", resume_id_str)
+                return "stale"
         meta = await conn.fetchrow(_RESUME_META_SQL, resume_id)
         if meta is None:
             log.warning("parse_resume.missing resume_id=%s", resume_id_str)

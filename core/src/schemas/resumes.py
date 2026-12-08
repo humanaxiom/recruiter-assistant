@@ -633,6 +633,18 @@ class ResumeDeleteOut(BaseModel):
     cleanup_warnings: list[str] = Field(default_factory=list)
 
 
+class ResumeReparseAllOut(BaseModel):
+    """POST /jobs/{id}/resumes/reparse-all — how many résumés were queued and
+    why the rest were left alone. Counts only; no candidate data."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    queued: int
+    skipped_in_flight: int
+    skipped_withdrawn: int
+    skipped_already_queued: int
+
+
 __all__ = [
     "Bullet",
     "CandidateInfo",
@@ -643,6 +655,7 @@ __all__ = [
     "ResumeListItem",
     "ResumeOut",
     "ResumeParsed",
+    "ResumeReparseAllOut",
     "ResumeSkill",
     "ResumeStatus",
     "ResumeStatusBreakdown",

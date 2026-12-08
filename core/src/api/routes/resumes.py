@@ -48,6 +48,7 @@ from src.schemas.matching import JobMatchResultOut
 from src.schemas.resumes import (
     ResumeListItem,
     ResumeOut,
+    ResumeReparseAllOut,
     ResumeReparseOut,
     ResumeStatusBreakdown,
     ResumeUploadResult,
@@ -665,6 +666,49 @@ async def reparse_resume(
         raise HTTPException(status_code=409, detail=reason)
     await arq.enqueue_job("parse_resume", str(resume_id))
     return ResumeReparseOut(id=resume_id, status="queued")
+
+
+@router.post(
+    "/jobs/{job_id}/resumes/reparse-all",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[
+        Depends(require_role(*_RESUME_WRITERS)),
+        Depends(require_session_role(*_RESUME_WRITERS)),
+    ],
+)
+async def reparse_all_resumes(
+    job_id: UUID,
+    db: Db,
+    arq: Annotated[ArqRedis, Depends(get_arq)],
+    user: Annotated[User | None, Depends(resolve_user)],
+) -> ResumeReparseAllOut:
+    """Queue a re-parse of every eligible résumé in a job.
+
+    **Lazy.** The route only stamps ``reparse_requested_at``
+    (``resume_service.stamp_reparse_all``); status, the old parse and its graph
+    projection are untouched, so the candidates keep ranking on their old
+    content until a worker picks each row up and runs the S1 reset itself
+    (``parse_resume(id, True)``). The route therefore never calls
+    ``reset_for_reparse``. No fixed arq ``_job_id``: a duplicate-suppressing id
+    would silently drop the retry of a row whose first job is still inside the
+    result TTL.
+    """
+    actor_kind, actor_user_id, actor_service = actor_fields_from_user(user)
+    result = await resume_service.stamp_reparse_all(
+        db,
+        job_id,
+        actor_kind=actor_kind,
+        actor_user_id=actor_user_id,
+        actor_service=actor_service,
+    )
+    for resume_id in result.queued_ids:
+        await arq.enqueue_job("parse_resume", str(resume_id), True)
+    return ResumeReparseAllOut(
+        queued=len(result.queued_ids),
+        skipped_in_flight=result.skipped_in_flight,
+        skipped_withdrawn=result.skipped_withdrawn,
+        skipped_already_queued=result.skipped_already_queued,
+    )
 
 
 __all__ = ["router"]
