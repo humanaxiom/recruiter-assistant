@@ -2544,6 +2544,81 @@ def resume_reparse(resume_id: UUID) -> Any:
     return redirect(url_for("resume_detail", resume_id=resume_id))
 
 
+@app.post("/resumes/<uuid:resume_id>/replace")
+def resume_replace(resume_id: UUID) -> Any:
+    """Swap a résumé's file for a new one and re-parse, keeping the record.
+
+    Guarded by the ordinary page-token ``_csrf_gate`` (NOT exempt). Consent is
+    mandatory and checked here before any API call, exactly like the upload
+    route; a missing consent or file re-renders the résumé page with 400."""
+    consent = (request.form.get("consent_acknowledged") or "").strip().lower() == "true"
+    upload = request.files.get("file")
+    local_error: str | None = None
+    if not consent:
+        local_error = "You must confirm the candidate consented to this processing."
+    elif upload is None or not upload.filename:
+        local_error = "Select a résumé file to replace this one with."
+    if local_error is not None or upload is None:
+        return _render_resume_detail_refetched(resume_id, local_error, 400)
+    file_part = (
+        upload.filename or "upload",
+        upload.read(),
+        upload.content_type or "application/octet-stream",
+    )
+    cover_letter_raw = request.form.get("cover_letter_text")
+    cover_letter_text = (
+        cover_letter_raw[:_MAX_COVER_LETTER_CHARS] if cover_letter_raw else None
+    )
+    cover_upload = request.files.get("cover_letter_file")
+    cover_letter_file: tuple[str, bytes, str] | None = None
+    if cover_upload is not None and cover_upload.filename:
+        cover_letter_file = (
+            cover_upload.filename,
+            cover_upload.read(),
+            cover_upload.content_type or "application/octet-stream",
+        )
+    try:
+        api_client.replace_resume(
+            resume_id,
+            file_part,
+            consent_acknowledged=True,
+            cover_letter_text=cover_letter_text,
+            cover_letter_file=cover_letter_file,
+        )
+    except api_client.Conflict as exc:
+        return _render_resume_detail_refetched(
+            resume_id, _format_error(exc.detail), 409
+        )
+    except api_client.NotFound:
+        abort(404)
+    except api_client.BackendUnavailable as exc:
+        return _unavailable(exc)
+    except api_client.BadRequest as exc:
+        if exc.status_code == 403:
+            abort(403)
+        return _render_resume_detail_refetched(
+            resume_id, _format_error(exc.detail), 400
+        )
+    flash("Résumé file replaced; it is being re-parsed.")
+    return redirect(url_for("resume_detail", resume_id=resume_id))
+
+
+def _render_resume_detail_refetched(
+    resume_id: UUID, error: str | None, status_code: int
+) -> Any:
+    """Re-fetch the résumé (blind, unrevealed) and re-render its page with an
+    error; a vanished résumé is a 404, an outage the shared unavailable page."""
+    try:
+        resume = api_client.get_resume(resume_id)
+    except api_client.NotFound:
+        abort(404)
+    except api_client.BackendUnavailable as unavail:
+        return _unavailable(unavail)
+    return _render_resume_detail(
+        resume_id, resume, revealed=False, error=error, status_code=status_code
+    )
+
+
 @app.post("/resumes/<uuid:resume_id>/reveal")
 def resume_reveal(resume_id: UUID) -> Any:
     """AUDITED de-anonymization (FU-1). Deliberately POST-only — a GET could be

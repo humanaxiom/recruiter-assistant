@@ -523,6 +523,37 @@ def reparse_resume(resume_id: UUID, *, client: httpx.Client | None = None) -> An
     return response.json()
 
 
+def replace_resume(
+    resume_id: UUID,
+    file: tuple[str, bytes, str],
+    *,
+    consent_acknowledged: bool,
+    cover_letter_text: str | None = None,
+    cover_letter_file: tuple[str, bytes, str] | None = None,
+    client: httpx.Client | None = None,
+) -> Any:
+    """POST /resumes/{id}/replace (multipart) — swap a résumé's file and
+    re-parse it, keeping the record. ``file`` and ``cover_letter_file`` are
+    ``(filename, content, content_type)``; cover parts are sent only when
+    given. A 409 surfaces as ``Conflict``, any other 4xx as ``BadRequest``."""
+    multipart: list[tuple[str, tuple[str, bytes, str]]] = [("file", file)]
+    if cover_letter_file is not None:
+        multipart.append(("cover_letter_file", cover_letter_file))
+    form: dict[str, Any] = {
+        "consent_acknowledged": "true" if consent_acknowledged else "false"
+    }
+    if cover_letter_text is not None:
+        form["cover_letter_text"] = cover_letter_text
+    response = _request(
+        "POST",
+        f"/resumes/{resume_id}/replace",
+        data=form,
+        files=multipart,
+        client=client,
+    )
+    return response.json()
+
+
 def reparse_all(job_id: UUID, *, client: httpx.Client | None = None) -> Any:
     """POST /jobs/{id}/resumes/reparse-all — queue a re-parse of every
     eligible résumé in the job; returns the queued/skipped counts."""

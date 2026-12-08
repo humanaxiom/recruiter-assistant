@@ -17,6 +17,7 @@ enqueueing an outbox row.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import hashlib
 import json
@@ -25,7 +26,9 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from src.errors import NotFoundError
+import asyncpg
+
+from src.errors import ConflictError, FileRejectedError, NotFoundError
 from src.pipeline.parsing import (
     MIME_DOCX,
     MIME_PDF,
@@ -43,7 +46,7 @@ from src.schemas.resumes import (
     ResumeUploadResult,
     WorkAuthorization,
 )
-from src.services import DbConn, audit_service, outbox_service
+from src.services import DbConn, audit_service, combined_export, outbox_service
 from src.services import pii as pii_service
 from src.services.bulk_ingest_service import basename_lower
 from src.services.pii import set_pii_key
@@ -1373,3 +1376,187 @@ async def status_breakdown(conn: DbConn, job_id: UUID) -> ResumeStatusBreakdown:
         if bucket in counts:
             counts[bucket] = row["n"]
     return ResumeStatusBreakdown(**counts)
+
+
+# ── replace a résumé's file (S5) ────────────────────────────────────────────
+
+_REPLACE_LOCK_SQL = """
+SELECT id, job_id, status, withdrawn_at, blob_key, mime_type, file_size_bytes,
+       sha256, cover_letter_blob_key
+FROM resumes WHERE id = $1 FOR UPDATE
+"""
+
+_REPLACE_DEDUP_SQL = (
+    "SELECT id FROM resumes WHERE job_id = $1 AND sha256 = $2 AND id <> $3"
+)
+
+_REPLACE_UPDATE_SQL = """
+UPDATE resumes SET
+    blob_key = $2,
+    original_filename = $3,
+    mime_type = $4,
+    file_size_bytes = $5,
+    sha256 = $6,
+    status = 'uploaded',
+    failure_reason = NULL,
+    parsed = NULL,
+    parsed_at = NULL,
+    reconcile_attempts = 0,
+    reparse_requested_at = now(),
+    cover_letter_blob_key =
+        CASE WHEN $7::boolean THEN $8 ELSE cover_letter_blob_key END,
+    cover_letter_text = CASE WHEN $7::boolean THEN $9 ELSE cover_letter_text END
+WHERE id = $1
+"""
+
+
+async def _best_effort_delete(blob_store: BlobStore, key: str | None) -> None:
+    if key is None:
+        return
+    try:
+        await blob_store.delete(key)
+    except Exception:  # noqa: BLE001 - best effort; orphans are the doctor's job
+        logger.warning("could not delete blob %r", key, exc_info=True)
+
+
+async def replace_resume_file(
+    conn: DbConn,
+    blob_store: BlobStore,
+    resume_id: UUID,
+    *,
+    file: tuple[str, bytes],
+    consent_acknowledged: bool,
+    cover_letter_file: tuple[str, bytes] | None = None,
+    cover_letter_text: str | None = None,
+    actor_kind: str,
+    actor_user_id: UUID | None,
+    actor_service: str | None,
+) -> None:
+    """Swap a résumé's file for a new one and queue a re-parse, keeping the row.
+
+    Order: validate (no I/O) -> put the NEW blob under a fresh key -> one
+    transaction (lock, refuse withdrawn / in-flight / same-file / duplicate,
+    UPDATE, audit, outbox) -> commit -> best-effort delete of the OLD blob(s).
+    Any failure after the put deletes only the NEW blob(s) and re-raises. The
+    audit row carries hashes and sizes only, never a filename (it is often the
+    candidate's name). ``consent_acknowledged``/``uploaded_by``/``uploaded_at``
+    are not touched. The caller enqueues ``parse_resume`` after this returns.
+    """
+    if not consent_acknowledged:
+        raise ValueError("consent_acknowledged must be true before replacing a file")
+    if cover_letter_file is not None and cover_letter_text is not None:
+        raise ValueError("give a cover letter file or cover letter text, not both")
+    name, data = file
+    if len(data) == 0:
+        raise ValueError("file is empty")
+    if len(data) > _MAX_UPLOAD_BYTES:
+        raise FileRejectedError(
+            f"file is {len(data)} bytes; the cap is {_MAX_UPLOAD_BYTES}"
+        )
+    if name.lower().endswith(".zip"):
+        raise ValueError("a zip archive cannot replace a single résumé")
+    try:
+        mime = detect_mime(name, data)
+    except UnsupportedMimeError as exc:
+        raise ValueError(str(exc)) from exc
+    if name.lower().endswith(".pdf"):
+        combined = await asyncio.to_thread(
+            combined_export.looks_like_combined_export, data, "application/pdf"
+        )
+        if combined is not None:
+            raise ValueError(f"combined export refused: {combined}")
+    cover_payload: tuple[str, bytes, str] | None = None
+    if cover_letter_file is not None:
+        cover_payload = _validate_cover_letter_file(cover_letter_file)
+
+    sha = hashlib.sha256(data).hexdigest()
+    new_key = f"resumes/{resume_id}-{uuid4()}.{_MIME_EXT[mime]}"
+    new_cover_key = cover_payload[0] if cover_payload is not None else None
+    cover_replaced = cover_payload is not None or cover_letter_text is not None
+
+    put_keys: list[str] = []
+    try:
+        await blob_store.put(new_key, data, content_type=mime)
+        put_keys.append(new_key)
+        if cover_payload is not None:
+            await blob_store.put(
+                cover_payload[0], cover_payload[1], content_type=cover_payload[2]
+            )
+            put_keys.append(cover_payload[0])
+
+        async with conn.transaction():
+            row = await conn.fetchrow(_REPLACE_LOCK_SQL, resume_id)
+            if row is None:
+                raise NotFoundError(
+                    f"resume {resume_id} not found", resume_id=str(resume_id)
+                )
+            if row["withdrawn_at"] is not None:
+                raise ConflictError(
+                    "this résumé is withdrawn; reinstate it before replacing its file"
+                )
+            if row["status"] in ("uploaded", "parsing"):
+                raise ConflictError(
+                    "this résumé is already queued or running; "
+                    "wait for it to finish before replacing its file"
+                )
+            if row["sha256"] == sha:
+                raise ConflictError(
+                    "this is the same file the résumé already has; use Re-parse"
+                )
+            if await conn.fetchval(_REPLACE_DEDUP_SQL, row["job_id"], sha, resume_id):
+                raise ConflictError(
+                    "this file was already uploaded for this job as another résumé"
+                )
+            encrypted_cover: bytes | None = None
+            if cover_letter_text is not None:
+                await pii_service.set_pii_key(conn)
+                encrypted_cover = await pii_service.encrypt(conn, cover_letter_text)
+            try:
+                await conn.execute(
+                    _REPLACE_UPDATE_SQL,
+                    resume_id,
+                    new_key,
+                    name,
+                    mime,
+                    len(data),
+                    sha,
+                    cover_replaced,
+                    new_cover_key,
+                    encrypted_cover,
+                )
+            except asyncpg.UniqueViolationError as exc:
+                raise ConflictError(
+                    "this file was already uploaded for this job as another résumé"
+                ) from exc
+            await audit_service.record_audit(
+                conn,
+                actor_kind=actor_kind,
+                actor_user_id=actor_user_id,
+                actor_service=actor_service,
+                action="replace_resume",
+                subject_type="resume",
+                subject_id=resume_id,
+                details={
+                    "old_sha256": row["sha256"],
+                    "new_sha256": sha,
+                    "old_size": row["file_size_bytes"],
+                    "new_size": len(data),
+                    "new_mime": mime,
+                    "cover_replaced": cover_replaced,
+                },
+            )
+            await outbox_service.enqueue_outbox(
+                conn,
+                aggregate="resume",
+                aggregate_id=resume_id,
+                event_type="resume.unprojected",
+                payload={},
+            )
+    except BaseException:
+        for key in put_keys:
+            await _best_effort_delete(blob_store, key)
+        raise
+
+    await _best_effort_delete(blob_store, row["blob_key"])
+    if cover_replaced:
+        await _best_effort_delete(blob_store, row["cover_letter_blob_key"])

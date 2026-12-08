@@ -669,6 +669,56 @@ async def reparse_resume(
 
 
 @router.post(
+    "/resumes/{resume_id}/replace",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[
+        Depends(require_role(*_RESUME_WRITERS)),
+        Depends(require_session_role(*_RESUME_WRITERS)),
+    ],
+)
+async def replace_resume(
+    resume_id: UUID,
+    db: Db,
+    blob_store: Annotated[BlobStore, Depends(get_blob_store)],
+    arq: Annotated[ArqRedis, Depends(get_arq)],
+    user: Annotated[User | None, Depends(resolve_user)],
+    file: Annotated[UploadFile, File()],
+    consent_acknowledged: Annotated[str, Form()],
+    cover_letter_file: Annotated[UploadFile | None, File()] = None,
+    cover_letter_text: Annotated[str | None, Form()] = None,
+) -> ResumeReparseOut:
+    """Swap a résumé's file for a new one and re-parse it, keeping the record
+    (name, roster flags, consent, history). All validation, refusal and
+    clean-up rules live in ``resume_service.replace_resume_file``; the parse is
+    enqueued only after the swap has committed.
+    """
+    actor_kind, actor_user_id, actor_service = actor_fields_from_user(user)
+    cover_file: tuple[str, bytes] | None = None
+    if cover_letter_file is not None:
+        cover_file = (
+            cover_letter_file.filename or "cover_letter",
+            await cover_letter_file.read(),
+        )
+    try:
+        await resume_service.replace_resume_file(
+            db,
+            blob_store,
+            resume_id,
+            file=(file.filename or "upload", await file.read()),
+            consent_acknowledged=consent_acknowledged.strip().lower() == "true",
+            cover_letter_file=cover_file,
+            cover_letter_text=cover_letter_text,
+            actor_kind=actor_kind,
+            actor_user_id=actor_user_id,
+            actor_service=actor_service,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await arq.enqueue_job("parse_resume", str(resume_id))
+    return ResumeReparseOut(id=resume_id, status="queued")
+
+
+@router.post(
     "/jobs/{job_id}/resumes/reparse-all",
     status_code=status.HTTP_202_ACCEPTED,
     dependencies=[
