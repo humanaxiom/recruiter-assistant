@@ -225,6 +225,8 @@ _PHASE_6_ROUTES: frozenset[str] = frozenset(
         # failed or degraded résumé parse (ROADMAP §5).
         "/resumes/{resume_id}/reparse",
         "/jobs/{job_id}/resumes/reparse-all",
+        # S5 (PO 2026-12-07): swap a resume's file, keep the record.
+        "/resumes/{resume_id}/replace",
     }
 )
 

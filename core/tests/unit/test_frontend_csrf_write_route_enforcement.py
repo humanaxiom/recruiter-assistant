@@ -70,6 +70,9 @@ _HOOK_PROTECTED_ROUTES: tuple[tuple[str, str], ...] = (
     # new route. Neither is exempt: both ride the ordinary page-token hook.
     ("resume_reparse", "/resumes/{resume}/reparse"),
     ("resumes_reparse_all", "/jobs/{job}/resumes/reparse-all"),
+    # S5 (Replace): a multipart POST from the resume page; rides the ordinary
+    # page-token hook, never a one-shot slot.
+    ("resume_replace", "/resumes/{resume}/replace"),
 )
 
 
