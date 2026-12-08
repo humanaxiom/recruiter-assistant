@@ -635,7 +635,11 @@ _LIST_SQL_BASE = (
     # an identifier) and NOT redacted: it must stay visible under blind review,
     # or the trailing band on the shortlist has no explanation the reviewer can
     # see. NOT NULL DEFAULT 'unknown' in the DDL, so no COALESCE is needed.
-    "work_authorization "
+    "work_authorization, "
+    # S4: a parsed row whose re-parse was requested after it last parsed. The
+    # OUTER COALESCE is essential: a NULL stamp makes the comparison NULL.
+    "COALESCE(status = 'parsed' AND reparse_requested_at > "
+    "COALESCE(parsed_at, '-infinity'::timestamptz), false) AS reparse_queued "
     "FROM resumes WHERE job_id = $1"
 )
 
@@ -732,6 +736,7 @@ async def list_for_job(
             # not a negative declaration, and this default is the last place
             # that rule can be broken before it reaches a screen.
             work_authorization=r["work_authorization"] or "unknown",
+            reparse_queued=bool(r["reparse_queued"]),
         )
         for r in rows
     ]

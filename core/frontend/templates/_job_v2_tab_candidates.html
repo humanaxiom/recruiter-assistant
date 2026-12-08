@@ -212,6 +212,20 @@
   <p class="muted">Read-only for your role.</p>
   {% endif %}
 
+  {% if is_writer %}
+  {% set reparse_minutes = [((resumes | length) * 5 + 3) // 4, 1] | max %}
+  <div class="card" data-reparse-all>
+    <h3>Re-parse all</h3>
+    <p class="hint">Re-reads every résumé in this job with the current model.
+      This takes about {{ reparse_minutes }} minutes. Once it finishes, use
+      Generate shortlist to rank the refreshed résumés.</p>
+    <form action="{{ url_for('resumes_reparse_all', job_id=job.id) }}" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_page_token }}">
+      <button class="btn btn-secondary" type="submit">Re-parse all</button>
+    </form>
+  </div>
+  {% endif %}
+
   <div class="card">
     <h3>Résumé status</h3>
     <div id="resume-status-breakdown"

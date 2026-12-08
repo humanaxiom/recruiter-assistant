@@ -781,7 +781,10 @@ _MAX_MATCH_POLL_ATTEMPTS = 400
 
 
 def _any_resume_pending(resumes: list[dict[str, Any]]) -> bool:
-    return any(r.get("status") not in _TERMINAL_RESUME_STATUSES for r in resumes)
+    return any(
+        r.get("status") not in _TERMINAL_RESUME_STATUSES or r.get("reparse_queued")
+        for r in resumes
+    )
 
 
 def _any_resume_parsed(resumes: list[dict[str, Any]]) -> bool:
@@ -1039,6 +1042,7 @@ def _render_job_detail(
                 tabs=_job_tabs_for_session(),
                 resumes=resumes,
                 resumes_pending=_any_resume_pending(resumes),
+                resume_row_actions=_is_writer_session(),
                 next_states=next_states,
                 transition_labels=_TRANSITION_LABELS,
                 job_assignees=assignees,
@@ -1723,7 +1727,29 @@ def resumes_table(job_id: UUID) -> Any:
         job_id=job_id,
         resumes=resumes,
         resumes_pending=_any_resume_pending(resumes),
+        resume_row_actions=_use_job_page_v2() and _is_writer_session(),
     )
+
+
+@app.post("/jobs/<uuid:job_id>/resumes/reparse-all")
+def resumes_reparse_all(job_id: UUID) -> Any:
+    """Queue a re-parse of every eligible résumé in the job (S3/S4). Guarded by
+    the ordinary page-token CSRF hook; error mapping mirrors ``reparse_job``."""
+    try:
+        counts = api_client.reparse_all(job_id)
+    except api_client.NotFound:
+        abort(404)
+    except api_client.BackendUnavailable as exc:
+        return _unavailable(exc)
+    except api_client.BadRequest as exc:
+        abort(exc.status_code)
+    flash(
+        f"Queued {counts['queued']} for re-parse. "
+        f"Skipped: {counts['skipped_in_flight']} in progress, "
+        f"{counts['skipped_withdrawn']} withdrawn, "
+        f"{counts['skipped_already_queued']} already queued."
+    )
+    return redirect(_job_page_url(job_id))
 
 
 @app.get("/jobs/<uuid:job_id>")
@@ -2482,6 +2508,15 @@ def resume_reparse(resume_id: UUID) -> Any:
     ``BackendUnavailable`` -> the shared unavailable page; a stray
     ``BadRequest`` (e.g. a non-writer CAS session, ADR-033) -> its own status
     code rather than an unhandled 500."""
+    # Optional return-to-the-table hint from a Candidates-tab row. Parsed as a
+    # UUID before any API call; never a URL (no ``next``, ``back`` is a flag).
+    job_id_raw = request.form.get("job_id") or ""
+    back_job_id: UUID | None = None
+    if job_id_raw:
+        try:
+            back_job_id = UUID(job_id_raw)
+        except ValueError:
+            abort(400)
     try:
         api_client.reparse_resume(resume_id)
     except api_client.Conflict as exc:
@@ -2504,6 +2539,8 @@ def resume_reparse(resume_id: UUID) -> Any:
         return _unavailable(exc)
     except api_client.BadRequest as exc:
         abort(exc.status_code)
+    if back_job_id is not None and request.form.get("back") == "candidates":
+        return redirect(_job_page_url(back_job_id))
     return redirect(url_for("resume_detail", resume_id=resume_id))
 
 

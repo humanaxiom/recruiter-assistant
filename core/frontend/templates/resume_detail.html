@@ -106,16 +106,17 @@
   {#
     The résumé side of `job_detail.html`'s JD recovery path (ROADMAP §5): a
     failed or degraded parse used to have no recovery besides deleting the
-    file and starting over. Gated on `resume.status == 'failed'` OR a
-    degraded parse — never on a clean parse (which has nothing to recover)
-    and never on a withdrawn résumé (reinstate it first). The failure reason
+    file and starting over. Gated on a settled parse (`parsed` or `failed`),
+    clean or not (PO reversal 2026-12-07: a clean parse can be re-parsed to
+    pick up a new model or prompt), and never on a withdrawn résumé
+    (reinstate it first) or one still in flight. The failure reason
     is shown for a failed row because "it failed" is not actionable and "the
     circuit breaker was open" is. Deliberately OUTSIDE the identity block
     above for the same reason the withdrawal block below is: recovery is
     orthogonal to blind/reveal posture.
   #}
   {% if is_writer and not resume.withdrawn_at
-        and (resume.status == 'failed' or (parsed and parsed.degraded)) %}
+        and resume.status in ('parsed', 'failed') %}
   <div class="parse-failed">
     {% if resume.status == 'failed' and resume.failure_reason %}
     <p class="muted">Reason: {{ resume.failure_reason }}</p>

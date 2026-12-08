@@ -523,6 +523,13 @@ def reparse_resume(resume_id: UUID, *, client: httpx.Client | None = None) -> An
     return response.json()
 
 
+def reparse_all(job_id: UUID, *, client: httpx.Client | None = None) -> Any:
+    """POST /jobs/{id}/resumes/reparse-all — queue a re-parse of every
+    eligible résumé in the job; returns the queued/skipped counts."""
+    response = _request("POST", f"/jobs/{job_id}/resumes/reparse-all", client=client)
+    return response.json()
+
+
 def reveal_resume(
     resume_id: UUID,
     *,

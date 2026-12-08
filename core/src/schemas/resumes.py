@@ -499,6 +499,9 @@ class ResumeListItem(BaseModel):
     # (`COALESCE((parsed->>'degraded')::bool, false)`). Surfaces the incident's
     # blind spot — a degraded résumé looked complete in the list. NOT PII.
     degraded: bool = False
+    # S3/S4: a re-parse was requested after this clean parse (stamp newer than
+    # parsed_at). Lets the table show "re-parse queued" and keep polling.
+    reparse_queued: bool = False
 
 
 class ResumeOut(BaseModel):
