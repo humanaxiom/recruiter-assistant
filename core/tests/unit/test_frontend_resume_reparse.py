@@ -279,9 +279,13 @@ def test_resume_detail_shows_reparse_control_for_a_degraded_parsed_resume(
     assert f"/resumes/{resume_id}/reparse" in html
 
 
-def test_resume_detail_hides_reparse_control_for_a_clean_parse(
+def test_resume_detail_shows_reparse_control_for_a_clean_parse(
     client: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """FLIPPED (was ``..._hides_reparse_control_for_a_clean_parse``). The PO
+    reversed the "a clean parse has nothing to recover" rule on 2026-12-07
+    (docs/handover/DECISION-LOG.md section 3, last row): any non-withdrawn,
+    non-in-flight résumé can be re-parsed, a clean one included."""
     resume_id = uuid4()
     monkeypatch.setattr(
         api_client,
@@ -289,7 +293,52 @@ def test_resume_detail_hides_reparse_control_for_a_clean_parse(
         lambda rid, **kw: _resume_ctx(rid, status="parsed", degraded=False),
     )
     html = client.get(f"/resumes/{resume_id}").get_data(as_text=True)
+    assert f"/resumes/{resume_id}/reparse" in html
+    assert "Re-parse résumé" in html
+
+
+@pytest.mark.parametrize("status", ["uploaded", "parsing"])
+def test_resume_detail_hides_reparse_control_while_a_parse_is_in_flight(
+    client: Any, monkeypatch: pytest.MonkeyPatch, status: ResumeStatus
+) -> None:
+    resume_id = uuid4()
+    monkeypatch.setattr(
+        api_client,
+        "get_resume",
+        lambda rid, **kw: _resume_ctx(rid, status=status),
+    )
+    html = client.get(f"/resumes/{resume_id}").get_data(as_text=True)
     assert f"/resumes/{resume_id}/reparse" not in html
+
+
+def test_resume_detail_hides_reparse_control_for_a_withdrawn_clean_parse(
+    client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    resume_id = uuid4()
+    monkeypatch.setattr(
+        api_client,
+        "get_resume",
+        lambda rid, **kw: _resume_ctx(rid, status="parsed", withdrawn_at=_NOW),
+    )
+    html = client.get(f"/resumes/{resume_id}").get_data(as_text=True)
+    assert f"/resumes/{resume_id}/reparse" not in html
+
+
+def test_resume_detail_clean_parse_reparse_form_carries_the_page_token(
+    client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.unit import job_page_v2_dom as dom
+
+    resume_id = uuid4()
+    monkeypatch.setattr(
+        api_client,
+        "get_resume",
+        lambda rid, **kw: _resume_ctx(rid, status="parsed", degraded=False),
+    )
+    html = client.get(f"/resumes/{resume_id}").get_data(as_text=True)
+    forms = dom.forms_posting_to(dom.parse(html), f"/resumes/{resume_id}/reparse")
+    assert len(forms) == 1
+    assert dom.hidden_inputs(forms[0]).get("csrf_token")
 
 
 def test_resume_detail_hides_reparse_control_for_a_withdrawn_resume(

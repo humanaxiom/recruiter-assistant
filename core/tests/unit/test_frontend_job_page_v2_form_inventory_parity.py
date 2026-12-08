@@ -63,6 +63,8 @@ _HOME: dict[str, str] = {
     f"{_JOB}/resumes/exports": "candidates",
     f"{_JOB}/resumes/split-upload": "candidates",
     f"{_JOB}/candidate-roster": "candidates",
+    f"{_JOB}/resumes/reparse-all": "candidates",
+    "/resumes/<id>/reparse": "candidates",
     "/resume-exports/<export>/download": "candidates",
 }
 
@@ -146,13 +148,25 @@ def _union(per_tab: dict[str, Counter[_Key]]) -> Counter[_Key]:
     return total
 
 
+# S4 (PO decision 2026-12-07): forms that exist ONLY in v2, by design. The
+# Candidates tab gains a "Re-parse all" card and a per-row Re-parse form (the
+# fixture job has exactly one parsed row), on every job status.
+_V2_ONLY: Counter[_Key] = Counter(
+    {
+        (f"{_JOB}/resumes/reparse-all", ""): 1,
+        ("/resumes/<id>/reparse", ""): 1,
+    }
+)
+
+
 def _allowed_extra(variant: str) -> Counter[_Key]:
     state, _over = _VARIANTS[variant]
+    extra: Counter[_Key] = Counter(_V2_ONLY)
     if state == "open":
-        return Counter({(f"{_JOB}/resumes", ""): 1})
+        extra.update({(f"{_JOB}/resumes", ""): 1})
     if state == "parsed":
-        return Counter({(f"{_JOB}/status", "open"): 2})
-    return Counter()
+        extra.update({(f"{_JOB}/status", "open"): 2})
+    return extra
 
 
 # ── the baseline is not vacuous ─────────────────────────────────────────────
@@ -198,7 +212,7 @@ def test_no_v1_form_vanished_in_v2_and_no_new_form_appeared(
     before = set(_v1(client, monkeypatch, variant))
     after = set(_union(_v2(client, monkeypatch, variant)))
     assert before - after == set(), f"v2 dropped {sorted(before - after)}"
-    assert after - before == set(), f"v2 added {sorted(after - before)}"
+    assert after - before == set(_V2_ONLY), f"v2 added {sorted(after - before)}"
 
 
 @pytest.mark.parametrize("variant", list(_VARIANTS))

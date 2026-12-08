@@ -81,7 +81,7 @@ def test_a_reload_at_scale_reuses_the_live_slot_and_adds_none(
 
 
 @pytest.mark.parametrize("size", _SIZES)
-def test_there_is_exactly_one_download_form_and_no_per_row_form(
+def test_there_is_exactly_one_download_form_and_no_per_row_one_shot_form(
     client: Any, monkeypatch: pytest.MonkeyPatch, size: int
 ) -> None:
     rows = [dom.make_resume(i) for i in range(1, size + 1)]
@@ -93,10 +93,14 @@ def test_there_is_exactly_one_download_form_and_no_per_row_form(
     assert len(downloads) == 1
     table = tab.find(attrs={"id": "resumes-table"})
     assert table is not None
-    assert table.find_all("form") == [], "the table must carry no per-row form"
-    # Every csrf_token on the tab is the page token except the one download token.
+    # S4 (PO decision 2026-12-07): each row now carries a Re-parse form, but it
+    # posts the session-wide PAGE token, never a per-row one-shot token.
     page = page_token(body)
     assert page
+    for row_form in table.find_all("form"):
+        assert (row_form.get("action") or "").endswith("/reparse")
+        assert dom.hidden_inputs(row_form).get("csrf_token") == page
+    # Every csrf_token on the tab is the page token except the one download token.
     tokens = [dom.hidden_inputs(f).get("csrf_token") for f in tab.find_all("form")]
     assert all(tokens), "a form on the tab has an empty csrf_token"
     expected = [dom.hidden_inputs(downloads[0])["csrf_token"]]

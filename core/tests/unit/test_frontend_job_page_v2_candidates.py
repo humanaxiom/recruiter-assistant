@@ -624,7 +624,23 @@ def test_the_resume_table_renders_rows_and_the_unchanged_empty_state(
     assert "applicant-001.pdf" in table.text()
     assert "Candidate Number002" in table.text()
     headers = [th.text() for th in table.find_all("th")]
-    assert headers == ["Candidate", "File", "Status", "Uploaded"], "Q3: no new columns"
+    # S4 (PO decision 2026-12-07) reverses Q3 for a writer: the v2 table gains an
+    # Actions column (Open + Re-parse). Non-writers keep the four-column table.
+    assert headers == ["Candidate", "File", "Status", "Uploaded", "Actions"]
+
+
+@pytest.mark.parametrize("role", _READER_ROLES)
+def test_a_reader_keeps_the_four_column_table(
+    client: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    role: str,
+) -> None:
+    dom.install(monkeypatch, role=role, resumes=[dom.make_resume(1)])
+    _root, tab = _tab(_body(client))
+    table = tab.find(attrs={"id": "resumes-table"})
+    assert table is not None
+    headers = [th.text() for th in table.find_all("th")]
+    assert headers == ["Candidate", "File", "Status", "Uploaded"]
 
 
 def test_an_empty_job_shows_the_table_empty_state(
