@@ -69,7 +69,18 @@ async def _insert_resume(
     status: str = "parsed",
     reparse_requested_at: dt.datetime | None = None,
     withdrawn_at: dt.datetime | None = None,
+    parsed_at: dt.datetime | None = None,
 ) -> uuid.UUID:
+    # A realistic default: the parse finished just after it was requested (or,
+    # for a row never re-parsed, well before the shortlist). The old default,
+    # wall-clock now(), put every parse days AFTER the fixed _GENERATED time,
+    # contradicting e.g. "the re-parse preceded generation".
+    if parsed_at is None:
+        parsed_at = (
+            reparse_requested_at + dt.timedelta(minutes=1)
+            if reparse_requested_at is not None
+            else _BEFORE - dt.timedelta(hours=1)
+        )
     key = f"resumes/{uuid.uuid4()}.txt"
     data = key.encode("utf-8")
     async with pool.acquire() as conn:
@@ -81,7 +92,7 @@ async def _insert_resume(
                 parsed, parsed_at, reparse_requested_at, withdrawn_at
             ) VALUES (
                 $1, $2, 'ada-lovelace.txt', $3, $4, $5, TRUE, $6,
-                '{"degraded": false}'::jsonb, now(), $7, $8
+                '{"degraded": false}'::jsonb, $9, $7, $8
             )
             RETURNING id
             """,
@@ -93,6 +104,7 @@ async def _insert_resume(
             status,
             reparse_requested_at,
             withdrawn_at,
+            parsed_at,
         )
     return resume_id
 
@@ -323,3 +335,41 @@ async def test_a_row_in_flight_is_not_counted(
     await _set(pg_pool, rid, "status = $2::resume_status, parsed_at = NULL", status)
     # only the finished one counts
     assert await _count(pg_pool, job_id) == 1
+
+
+# ── hand-drive finding 2026-12-10: a ranking that ran while a re-parse was ──
+# ── still in flight is out of date once that re-parse finishes            ──
+
+
+@pytest.mark.asyncio
+async def test_a_reparse_that_finishes_after_a_mid_flight_ranking_is_counted(
+    pg_pool: asyncpg.Pool,
+) -> None:
+    """Re-parse all, then Generate shortlist straight away: the ranking is
+    written while the row is still parsing, so it used the OLD parse. Its
+    stamp precedes generated_at, but the parse finished after it. Seen live on
+    the stress stack: requested 16:24:32, ranked 16:26:27, parsed 16:31:16,
+    and the banner said nothing."""
+    job_id = await _insert_job(pg_pool)
+    rid = await _insert_resume(
+        pg_pool, job_id, reparse_requested_at=_BEFORE, parsed_at=_AFTER
+    )
+    await _insert_shortlist_entry(pg_pool, job_id, rid)
+
+    assert await _count(pg_pool, job_id) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_reparse_that_finished_before_the_ranking_is_not_counted(
+    pg_pool: asyncpg.Pool,
+) -> None:
+    job_id = await _insert_job(pg_pool)
+    rid = await _insert_resume(
+        pg_pool,
+        job_id,
+        reparse_requested_at=_BEFORE,
+        parsed_at=_GENERATED - dt.timedelta(minutes=1),
+    )
+    await _insert_shortlist_entry(pg_pool, job_id, rid)
+
+    assert await _count(pg_pool, job_id) == 0
