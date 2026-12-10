@@ -68,6 +68,21 @@ owner the same day.
 
 **Next, in the product owner's order:**
 
+0. **Résumé upload / replace / regenerate (PO, 2026-12-07: "before anything
+   else"), on `feat/resume-replace-regenerate`.** S1–S6 and the review fixes
+   are done (any row re-parses; Re-parse all per job; Replace keeps the record;
+   the shortlist marks itself out of date; doctor flags orphan blobs). Gated
+   `all` green, smoke v2 23 passed, doctor clean on the stress stack, and
+   Re-parse all / Replace / the out-of-date banner driven by hand
+   (2026-12-10). That drive found that a ranking generated *while* a re-parse
+   was in flight showed no banner; fixed on the branch (7a579b7).
+   - **Next:** PR → merge → deploy to the pilot with the PO's consent. No
+     new DDL (`resumes.reparse_requested_at` is already on `main`, #110).
+   - Stack gotcha: the stress API can die at boot when Neo4j isn't ready
+     (`Application startup failed`); `docker restart` the api and worker.
+     Smoke must run from a worktree that has `fixtures/` (`ra-stress` has
+     none).
+
 1. **The job-page redesign (Option A) is MERGED to `main` (PR #119,
    2026-11-28).** S1–S5, review and S6 (editable job details, asked for by the
    PO after review) are done. An edited title clears `title_provisional`, so a

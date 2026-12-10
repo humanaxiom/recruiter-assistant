@@ -103,6 +103,10 @@ _KNOWN_GATED_WRITE_ROUTES: tuple[tuple[str, str], ...] = (
     # rewrites a resume row and spends GPU time re-running the parse, same
     # gate shape as POST /jobs/{job_id}/reparse above.
     ("POST", "/resumes/{resume_id}/reparse"),
+    ("POST", "/jobs/{job_id}/resumes/reparse-all"),
+    # S5 (PO 2026-12-07): replaces a resume's file and spends GPU time
+    # re-parsing it -- same writer/session-role gate as reparse above.
+    ("POST", "/resumes/{resume_id}/replace"),
     ("POST", "/resumes/{resume_id}/withdraw"),
     ("POST", "/resumes/{resume_id}/reinstate"),
     # SPONSOR 2026-09-02 §O2. A WRITE that records an adverse screening

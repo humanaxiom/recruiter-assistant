@@ -313,6 +313,13 @@ def install(
     monkeypatch.setattr(api_client, "list_job_assignees", lambda jid, **kw: [])
     monkeypatch.setattr(api_client, "list_users", lambda **kw: [])
     monkeypatch.setattr(api_client, "list_shortlist", lambda jid, **kw: [])
+    # S2: the Shortlist tab also reads the ranking status (tolerantly); default
+    # to "nothing out of date" so tests don't hit the real http://api:8000.
+    monkeypatch.setattr(
+        api_client,
+        "get_shortlist_status",
+        lambda jid, **kw: {"job_id": str(jid), "state": None},
+    )
     return spies
 
 

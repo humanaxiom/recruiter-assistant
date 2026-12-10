@@ -24,6 +24,7 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
     status,
@@ -48,6 +49,7 @@ from src.schemas.matching import JobMatchResultOut
 from src.schemas.resumes import (
     ResumeListItem,
     ResumeOut,
+    ResumeReparseAllOut,
     ResumeReparseOut,
     ResumeStatusBreakdown,
     ResumeUploadResult,
@@ -425,19 +427,32 @@ async def withdraw_resume(
 async def reinstate_resume(
     resume_id: UUID,
     db: Db,
+    request: Request,
     user: Annotated[User | None, Depends(resolve_user)],
 ) -> ResumeOut:
     """Re-enter a withdrawn résumé into the ranking pool (REPLAYS its stored
     embeddings — never re-embeds; ADR-026 decision 1). Symmetric with
     ``withdraw``: idempotent, admin/recruiter only, response via
-    ``resume_service.get_one``'s redaction boundary."""
+    ``resume_service.get_one``'s redaction boundary.
+
+    Only a payload newer than the row's last reset is replayed. When there is
+    none and the row is cleanly parsed, the service resets it for a re-parse
+    and, once that has committed, calls back here to enqueue ``parse_resume``.
+    The arq pool is fetched only in that rare case (``get_arq`` directly, not
+    as a dependency), so an ordinary reinstate never needs Redis.
+    """
     actor_kind, actor_user_id, actor_service = actor_fields_from_user(user)
+
+    async def _enqueue_parse(rid: UUID) -> None:
+        await get_arq(request).enqueue_job("parse_resume", str(rid))
+
     await resume_service.reinstate_resume(
         db,
         resume_id,
         actor_kind=actor_kind,
         actor_user_id=actor_user_id,
         actor_service=actor_service,
+        enqueue_parse=_enqueue_parse,
     )
     return await resume_service.get_one(db, resume_id)
 
@@ -621,9 +636,12 @@ async def get_match_results(resume_id: UUID, db: Db) -> JobMatchResultOut:
     ],
 )
 async def reparse_resume(
-    resume_id: UUID, db: Db, arq: Annotated[ArqRedis, Depends(get_arq)]
+    resume_id: UUID,
+    db: Db,
+    arq: Annotated[ArqRedis, Depends(get_arq)],
+    user: Annotated[User | None, Depends(resolve_user)],
 ) -> ResumeReparseOut:
-    """Re-enqueue ``parse_resume`` for a failed or degraded résumé — the
+    """Re-enqueue ``parse_resume`` for a failed or parsed résumé — the
     résumé side of ``jobs.reparse_job``.
 
     **Why this exists.** On the DTO's real bundle (2026-09-19) 4 of 19 résumé
@@ -633,8 +651,8 @@ async def reparse_resume(
     route — a degraded résumé cannot be recovered without re-upload."
 
     **Eligibility lives in ``resume_service.reset_for_reparse``, not here** —
-    ``failed``, or ``parsed``-but-degraded; never withdrawn, never a clean
-    parse, never already in flight (``uploaded``/``parsing`` — the reconciler
+    any non-withdrawn ``parsed`` or ``failed`` row; never withdrawn, never
+    already in flight (``uploaded``/``parsing`` — the reconciler
     owns stalls). The reset happens BEFORE the enqueue, deliberately: the
     reverse order races a fast worker into wiping its own fresh failure (the
     same race ``job_service.clear_parse_failure`` guards against).
@@ -643,7 +661,14 @@ async def reparse_resume(
     exactly as ``get_resume`` does) purely to pick a plain, state-specific 409
     reason — the reset itself never distinguishes WHY it declined.
     """
-    ok = await resume_service.reset_for_reparse(db, resume_id)
+    actor_kind, actor_user_id, actor_service = actor_fields_from_user(user)
+    ok = await resume_service.reset_for_reparse(
+        db,
+        resume_id,
+        actor_kind=actor_kind,
+        actor_user_id=actor_user_id,
+        actor_service=actor_service,
+    )
     if not ok:
         resume = await resume_service.get_one(db, resume_id)
         if resume.withdrawn_at is not None:
@@ -651,10 +676,117 @@ async def reparse_resume(
         elif resume.status in ("uploaded", "parsing"):
             reason = "a parse is already queued or running"
         else:
-            reason = "résumé parsed cleanly; there is nothing to recover"
+            reason = "résumé changed state concurrently; retry"
         raise HTTPException(status_code=409, detail=reason)
     await arq.enqueue_job("parse_resume", str(resume_id))
     return ResumeReparseOut(id=resume_id, status="queued")
+
+
+async def _read_capped(upload: UploadFile) -> bytes:
+    """Read an upload, but never more than the cap plus one byte.
+
+    ``await upload.read()`` pulls the WHOLE body into memory before any size
+    check runs (security review F2). One byte past the cap is enough to know
+    the file is oversize, so refuse with 413 without reading the rest.
+    """
+    cap = resume_service.MAX_UPLOAD_BYTES
+    data = await upload.read(cap + 1)
+    if len(data) > cap:
+        raise FileRejectedError(f"file is larger than the {cap}-byte cap")
+    return data
+
+
+@router.post(
+    "/resumes/{resume_id}/replace",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[
+        Depends(require_role(*_RESUME_WRITERS)),
+        Depends(require_session_role(*_RESUME_WRITERS)),
+    ],
+)
+async def replace_resume(
+    resume_id: UUID,
+    db: Db,
+    blob_store: Annotated[BlobStore, Depends(get_blob_store)],
+    arq: Annotated[ArqRedis, Depends(get_arq)],
+    user: Annotated[User | None, Depends(resolve_user)],
+    file: Annotated[UploadFile, File()],
+    consent_acknowledged: Annotated[str, Form()],
+    cover_letter_file: Annotated[UploadFile | None, File()] = None,
+    cover_letter_text: Annotated[str | None, Form()] = None,
+) -> ResumeReparseOut:
+    """Swap a résumé's file for a new one and re-parse it, keeping the record
+    (name, roster flags, consent, history). All validation, refusal and
+    clean-up rules live in ``resume_service.replace_resume_file``; the parse is
+    enqueued only after the swap has committed.
+    """
+    actor_kind, actor_user_id, actor_service = actor_fields_from_user(user)
+    cover_file: tuple[str, bytes] | None = None
+    if cover_letter_file is not None:
+        cover_file = (
+            cover_letter_file.filename or "cover_letter",
+            await _read_capped(cover_letter_file),
+        )
+    try:
+        await resume_service.replace_resume_file(
+            db,
+            blob_store,
+            resume_id,
+            file=(file.filename or "upload", await _read_capped(file)),
+            consent_acknowledged=consent_acknowledged.strip().lower() == "true",
+            cover_letter_file=cover_file,
+            cover_letter_text=cover_letter_text,
+            actor_kind=actor_kind,
+            actor_user_id=actor_user_id,
+            actor_service=actor_service,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await arq.enqueue_job("parse_resume", str(resume_id))
+    return ResumeReparseOut(id=resume_id, status="queued")
+
+
+@router.post(
+    "/jobs/{job_id}/resumes/reparse-all",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[
+        Depends(require_role(*_RESUME_WRITERS)),
+        Depends(require_session_role(*_RESUME_WRITERS)),
+    ],
+)
+async def reparse_all_resumes(
+    job_id: UUID,
+    db: Db,
+    arq: Annotated[ArqRedis, Depends(get_arq)],
+    user: Annotated[User | None, Depends(resolve_user)],
+) -> ResumeReparseAllOut:
+    """Queue a re-parse of every eligible résumé in a job.
+
+    **Lazy.** The route only stamps ``reparse_requested_at``
+    (``resume_service.stamp_reparse_all``); status, the old parse and its graph
+    projection are untouched, so the candidates keep ranking on their old
+    content until a worker picks each row up and runs the S1 reset itself
+    (``parse_resume(id, True)``). The route therefore never calls
+    ``reset_for_reparse``. No fixed arq ``_job_id``: a duplicate-suppressing id
+    would silently drop the retry of a row whose first job is still inside the
+    result TTL.
+    """
+    actor_kind, actor_user_id, actor_service = actor_fields_from_user(user)
+    result = await resume_service.stamp_reparse_all(
+        db,
+        job_id,
+        actor_kind=actor_kind,
+        actor_user_id=actor_user_id,
+        actor_service=actor_service,
+    )
+    for resume_id in result.queued_ids:
+        await arq.enqueue_job("parse_resume", str(resume_id), True)
+    return ResumeReparseAllOut(
+        queued=len(result.queued_ids),
+        skipped_in_flight=result.skipped_in_flight,
+        skipped_withdrawn=result.skipped_withdrawn,
+        skipped_already_queued=result.skipped_already_queued,
+    )
 
 
 __all__ = ["router"]

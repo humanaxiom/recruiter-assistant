@@ -391,6 +391,37 @@ async def get_shortlist_state(
     )
 
 
+_COUNT_REPARSED_SINCE_RANKING_SQL = """
+SELECT count(*) FROM resumes
+WHERE job_id = $1
+  AND withdrawn_at IS NULL
+  AND reparse_requested_at IS NOT NULL
+  AND GREATEST(reparse_requested_at, parsed_at) > (
+      SELECT max(generated_at) FROM shortlist_entries WHERE job_id = $1
+  )
+  AND NOT (
+      status IN ('uploaded', 'parsing')
+      OR (status = 'parsed' AND COALESCE(
+          reparse_requested_at > COALESCE(parsed_at, '-infinity'::timestamptz),
+          false))
+  )
+"""
+
+
+async def count_reparsed_since_ranking(conn: DbConn, job_id: UUID) -> int:
+    """S2 — how many live résumés were re-parsed after the job's shortlist was
+    last generated. Derived, no column: ``0`` when there are no entries (the
+    subquery is NULL, so the comparison is never true). A row that is only
+    queued (stamped by Re-parse all, or reset and not yet parsed) or in flight
+    is NOT counted: it counts once its re-parse has finished. A re-parse
+    requested BEFORE the ranking but finished AFTER it also counts: that
+    ranking ran mid-flight and used the old parse (``GREATEST`` ignores a
+    NULL ``parsed_at``, e.g. a failed row). The caller has
+    already resolved/scoped the job (``get_shortlist_state``)."""
+    value = await conn.fetchval(_COUNT_REPARSED_SINCE_RANKING_SQL, job_id)
+    return int(value or 0)
+
+
 # ── reverse-match read (Phase 6) ────────────────────────────────────────────
 #
 # Placed alongside persist_reverse_match for symmetry: the write and read

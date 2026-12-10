@@ -499,6 +499,9 @@ class ResumeListItem(BaseModel):
     # (`COALESCE((parsed->>'degraded')::bool, false)`). Surfaces the incident's
     # blind spot — a degraded résumé looked complete in the list. NOT PII.
     degraded: bool = False
+    # S3/S4: a re-parse was requested after this clean parse (stamp newer than
+    # parsed_at). Lets the table show "re-parse queued" and keep polling.
+    reparse_queued: bool = False
 
 
 class ResumeOut(BaseModel):
@@ -633,6 +636,18 @@ class ResumeDeleteOut(BaseModel):
     cleanup_warnings: list[str] = Field(default_factory=list)
 
 
+class ResumeReparseAllOut(BaseModel):
+    """POST /jobs/{id}/resumes/reparse-all — how many résumés were queued and
+    why the rest were left alone. Counts only; no candidate data."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    queued: int
+    skipped_in_flight: int
+    skipped_withdrawn: int
+    skipped_already_queued: int
+
+
 __all__ = [
     "Bullet",
     "CandidateInfo",
@@ -643,6 +658,7 @@ __all__ = [
     "ResumeListItem",
     "ResumeOut",
     "ResumeParsed",
+    "ResumeReparseAllOut",
     "ResumeSkill",
     "ResumeStatus",
     "ResumeStatusBreakdown",

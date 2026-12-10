@@ -837,6 +837,9 @@ class ShortlistStatusResponse(BaseModel):
     # ``state`` is ``None`` (no state row surfaced at all, including a stale
     # 'ranking' read — see that field's own docstring).
     rerun_requested: bool = False
+    # S2 — résumés re-parsed after this shortlist was generated (derived by
+    # ``shortlist_service.count_reparsed_since_ranking``; no column).
+    reparsed_since_ranking: int = 0
 
 
 __all__ = [

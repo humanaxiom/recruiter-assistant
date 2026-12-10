@@ -19,7 +19,7 @@
   {% endif %}
   <table class="table">
     <thead>
-      <tr><th>Candidate</th><th>File</th><th>Status</th><th>Uploaded</th></tr>
+      <tr><th>Candidate</th><th>File</th><th>Status</th><th>Uploaded</th>{%- if resume_row_actions %}<th>Actions</th>{%- endif %}</tr>
     </thead>
     <tbody>
       {% for resume in resumes %}
@@ -45,11 +45,29 @@
              this résumé is excluded from shortlists until re-parsed. #}
           <span class="pill pill-degraded" title="Skills extraction failed (AI); ranked on keyword-scan skills only — excluded from shortlists until re-parsed.">degraded</span>
           {%- endif %}
+          {%- if resume_row_actions and resume.reparse_queued %}
+          <span class="pill pill-reparse-queued">re-parse queued</span>
+          {%- endif %}
         </td>
         <td class="muted">{{ resume.uploaded_at or '—' }}</td>
+        {%- if resume_row_actions %}
+        {# S4: v2 only, writers only. Re-parse uses the session page token (no
+           per-row one-shot slot, which would not scale); never ensure_token. #}
+        <td>
+          <a href="{{ url_for('resume_detail', resume_id=resume.id) }}">Open</a>
+          {%- if resume.status in ('parsed', 'failed') and not resume.withdrawn_at %}
+          <form action="{{ url_for('resume_reparse', resume_id=resume.id) }}" method="post" style="display:inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_page_token }}">
+            <input type="hidden" name="job_id" value="{{ job_id }}">
+            <input type="hidden" name="back" value="candidates">
+            <button class="btn btn-secondary btn-sm" type="submit">Re-parse</button>
+          </form>
+          {%- endif %}
+        </td>
+        {%- endif %}
       </tr>
       {% else %}
-      <tr><td colspan="4" class="muted">No résumés uploaded yet.</td></tr>
+      <tr><td colspan="{{ 5 if resume_row_actions else 4 }}" class="muted">No résumés uploaded yet.</td></tr>
       {% endfor %}
     </tbody>
   </table>

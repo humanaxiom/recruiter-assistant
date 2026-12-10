@@ -65,6 +65,14 @@ _HOOK_PROTECTED_ROUTES: tuple[tuple[str, str], ...] = (
     ("resume_match_jobs", "/resumes/{resume}/match-jobs"),
     ("admin_set_user_role", "/admin/users/{user}/role"),
     ("request_interview_questions", "/shortlist/{resume}/interview-questions"),
+    # S4 (résumé regenerate): the Candidates-tab row Re-parse posts to the
+    # existing `resume_reparse` with the page token, and "Re-parse all" is a
+    # new route. Neither is exempt: both ride the ordinary page-token hook.
+    ("resume_reparse", "/resumes/{resume}/reparse"),
+    ("resumes_reparse_all", "/jobs/{job}/resumes/reparse-all"),
+    # S5 (Replace): a multipart POST from the resume page; rides the ordinary
+    # page-token hook, never a one-shot slot.
+    ("resume_replace", "/resumes/{resume}/replace"),
 )
 
 

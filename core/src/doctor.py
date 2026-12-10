@@ -54,6 +54,7 @@ import asyncpg
 from neo4j import AsyncGraphDatabase
 
 from src.settings import get_settings
+from src.storage.blob_store import BlobStore
 
 Severity = Literal["fail", "warn", "info"]
 
@@ -326,6 +327,78 @@ async def _check_export_requests(pg: Any) -> list[Finding]:
     return findings
 
 
+#: Every blob key a ``resumes`` row can reference, whatever its state. NO
+#: withdrawn/status filter: a withdrawn résumé keeps its blob, so its key is
+#: referenced. ``resumes`` is the only table that holds these prefixes (the
+#: export and split tables own ``resume_exports/`` and ``split_sources/``).
+_RESUME_BLOB_REFS_SQL = """
+SELECT blob_key, cover_letter_blob_key FROM resumes
+"""
+
+_RESUME_BLOB_PREFIXES = ("resumes/", "cover_letters/")
+
+#: A blob younger than this may belong to a write still in flight: S5 Replace and
+#: the upload path ``put`` the file BEFORE their transaction commits. Same hour
+#: the export sweep (``ORPHAN_GRACE_S``) allows; the doctor only warns, so the
+#: more conservative of the two sweeps' windows is the right one.
+_ORPHAN_BLOB_GRACE_S = 3600.0
+
+_ORPHAN_EXAMPLES = 3
+
+
+async def _check_resume_blobs(pg: Any, blob_store: Any) -> list[Finding]:
+    """Warn about ``resumes/`` and ``cover_letters/`` blobs no row references.
+
+    S5 Replace deletes the old blobs best-effort after commit, so a failed delete
+    leaves bytes of a candidate's file that nothing can reach or retire. Listing
+    mirrors ``sweep_orphan_blobs``: ``list_keys`` per prefix, then a grace window.
+    Skipped (not failed) when no store is supplied, as for the other optional
+    inputs. Examples are keys (``resumes/<uuid>.ext``), never filenames.
+    """
+    if blob_store is None:
+        return []
+    keys: list[str] = []
+    for prefix in _RESUME_BLOB_PREFIXES:
+        keys.extend(
+            k for k in await blob_store.list_keys(prefix) if k.startswith(prefix)
+        )
+    if not keys:
+        return []
+    async with pg.acquire() as conn:
+        rows = await conn.fetch(_RESUME_BLOB_REFS_SQL)
+    referenced = {
+        k for r in rows for k in (r["blob_key"], r["cover_letter_blob_key"]) if k
+    }
+    orphans: list[str] = []
+    for key in keys:
+        if key in referenced:
+            continue
+        age = await blob_store.age_seconds(key)
+        if age is None or age < _ORPHAN_BLOB_GRACE_S:
+            continue
+        orphans.append(key)
+    if not orphans:
+        return []
+    n = len(orphans)
+    shown = ", ".join(orphans[:_ORPHAN_EXAMPLES])
+    return [
+        Finding(
+            check="pg.resume_blobs_orphaned",
+            severity="warn",
+            count=n,
+            detail=(
+                f"{n} résumé or cover-letter blobs are referenced by no résumé "
+                f"row (e.g. {shown})"
+            ),
+            remedy=(
+                "Usually a best-effort delete that failed after a résumé Replace. "
+                "Confirm none is a résumé still being uploaded, then remove the "
+                "listed files from the storage directory."
+            ),
+        )
+    ]
+
+
 # ── Neo4j checks ─────────────────────────────────────────────────────────
 
 _UNLABELLED_EDGES = """
@@ -508,6 +581,7 @@ async def run_checks(
     neo4j: Any,
     settings: Any = None,
     profile_dir: Path | None = None,
+    blob_store: Any = None,
 ) -> list[Finding]:
     """Run every check, returning only what is actually wrong.
 
@@ -524,6 +598,7 @@ async def run_checks(
         ("pg", lambda: _check_postgres(pg, settings)),
         ("pg.split", lambda: _check_split_requests(pg)),
         ("pg.export", lambda: _check_export_requests(pg)),
+        ("blobs", lambda: _check_resume_blobs(pg, blob_store)),
         ("neo4j", lambda: _check_neo4j(neo4j)),
         ("model", lambda: _check_model_profile(settings, profiles)),
         ("deploy", lambda: _check_cas_local_origin(settings)),
@@ -583,8 +658,12 @@ async def main(profile_dir: Path) -> int:
     )
     try:
         findings = await run_checks(
-            pg=pg, neo4j=driver, settings=s, profile_dir=profile_dir
-        )  # noqa: E501
+            pg=pg,
+            neo4j=driver,
+            settings=s,
+            profile_dir=profile_dir,
+            blob_store=BlobStore(s.storage_dir),
+        )
     finally:
         await driver.close()
         if pg is not None:

@@ -243,3 +243,33 @@ single biggest lever the product owner has on delivery.
 5. **Each slice** runs red, then green, then the coordinator verifies, following
    [the playbook §3](../../practice/fleet-project-playbook.md#3-definition-of-done-per-slice-and-for-the-project).
    **H2 comes after S2:** show the product owner the Candidates tab before building S3.
+
+## 13. Parked: Candidates tab flow (product owner, 2026-12-02)
+
+**Parked, not scheduled.** The product owner decides these after the Taleo split and export work
+end to end; that path had never been driven before 2026-12-02.
+
+The feedback, on the v2 Candidates tab:
+
+> "it doesn't flow very well. Also refreshing the page takes one to the top. Depending on how many
+> resumes we have, it becomes one long page"
+
+Today, `core/frontend/templates/_job_v2_tab_candidates.html` stacks the status banners, four
+always-open intake cards (one résumé, .zip, Taleo export PDF, roster CSV), Export, Résumé status,
+and finally the résumé table. The candidates come last, under five forms used occasionally.
+
+The candidates, for the decision:
+
+1. **Candidates first.** The résumé table and status summary move to the top of the tab.
+2. **One collapsed "Add candidates" panel.** A chooser (Résumé · .zip · Taleo export PDF · Roster
+   CSV) shows one form at a time. The roster stays labelled as a second step. Pending Taleo splits
+   show there as "waiting for your review".
+3. **Export as a button in the table header.** Its status updates itself while it builds, and
+   Download appears without a manual refresh. Today the card says "queued, refresh to see it",
+   although the build takes about a second.
+4. **No jump to the top.** Every form POST redirects back to the section it came from
+   (`#candidates`, `#add`, `#export`).
+5. **Long lists.** A sticky table header, plus paging or "show more" after about 25 rows.
+
+If only part is taken, 1, 2 and 4 fix most of the flow. Each item adds or changes a screen, so it
+is a major feature: tests first, then smoke on stress before hand-over.

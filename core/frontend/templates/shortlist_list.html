@@ -43,7 +43,7 @@
 </p>
 {% endif %}
 {% if is_writer %}
-<button class="btn btn-primary"
+<button id="generate-shortlist" class="btn btn-primary"
         {% if can_generate %}
         hx-post="{{ url_for('generate_shortlist', job_id=job_id) }}"
         hx-target="#shortlist-cards" hx-swap="outerHTML"

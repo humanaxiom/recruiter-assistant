@@ -781,7 +781,10 @@ _MAX_MATCH_POLL_ATTEMPTS = 400
 
 
 def _any_resume_pending(resumes: list[dict[str, Any]]) -> bool:
-    return any(r.get("status") not in _TERMINAL_RESUME_STATUSES for r in resumes)
+    return any(
+        r.get("status") not in _TERMINAL_RESUME_STATUSES or r.get("reparse_queued")
+        for r in resumes
+    )
 
 
 def _any_resume_parsed(resumes: list[dict[str, Any]]) -> bool:
@@ -1019,8 +1022,11 @@ def _render_job_detail(
     export_latest: dict[str, Any] | None = None
     export_csrf_token: str | None = None
     shortlist_entries: list[dict[str, Any]] | None = None
+    shortlist_status: dict[str, Any] | None = None
     if v2_tab == "shortlist":
         shortlist_entries = _fetch_shortlist_teaser(job_id)
+        # S2: tolerant, so an outage of just the status endpoint means no banner.
+        shortlist_status = _fetch_shortlist_status(job_id)
     # v1 reads these on every render; v2 only on the tab that shows them.
     if _is_writer_session() and (v2_tab is None or v2_tab == "candidates"):
         pending_splits = _list_pending_splits(job_id, job)
@@ -1036,6 +1042,7 @@ def _render_job_detail(
                 tabs=_job_tabs_for_session(),
                 resumes=resumes,
                 resumes_pending=_any_resume_pending(resumes),
+                resume_row_actions=_is_writer_session(),
                 next_states=next_states,
                 transition_labels=_TRANSITION_LABELS,
                 job_assignees=assignees,
@@ -1044,6 +1051,7 @@ def _render_job_detail(
                 export_latest=export_latest,
                 export_csrf_token=export_csrf_token,
                 shortlist_entries=shortlist_entries,
+                shortlist_status=shortlist_status,
                 jd_has_no_requirements=_jd_yielded_no_requirements(job),
                 seniority_options=[(v, _readable(v)) for v in _SENIORITY_VALUES],
                 employment_type_options=[
@@ -1719,7 +1727,29 @@ def resumes_table(job_id: UUID) -> Any:
         job_id=job_id,
         resumes=resumes,
         resumes_pending=_any_resume_pending(resumes),
+        resume_row_actions=_use_job_page_v2() and _is_writer_session(),
     )
+
+
+@app.post("/jobs/<uuid:job_id>/resumes/reparse-all")
+def resumes_reparse_all(job_id: UUID) -> Any:
+    """Queue a re-parse of every eligible résumé in the job (S3/S4). Guarded by
+    the ordinary page-token CSRF hook; error mapping mirrors ``reparse_job``."""
+    try:
+        counts = api_client.reparse_all(job_id)
+    except api_client.NotFound:
+        abort(404)
+    except api_client.BackendUnavailable as exc:
+        return _unavailable(exc)
+    except api_client.BadRequest as exc:
+        abort(exc.status_code)
+    flash(
+        f"Queued {counts['queued']} for re-parse. "
+        f"Skipped: {counts['skipped_in_flight']} in progress, "
+        f"{counts['skipped_withdrawn']} withdrawn, "
+        f"{counts['skipped_already_queued']} already queued."
+    )
+    return redirect(_job_page_url(job_id))
 
 
 @app.get("/jobs/<uuid:job_id>")
@@ -2478,6 +2508,15 @@ def resume_reparse(resume_id: UUID) -> Any:
     ``BackendUnavailable`` -> the shared unavailable page; a stray
     ``BadRequest`` (e.g. a non-writer CAS session, ADR-033) -> its own status
     code rather than an unhandled 500."""
+    # Optional return-to-the-table hint from a Candidates-tab row. Parsed as a
+    # UUID before any API call; never a URL (no ``next``, ``back`` is a flag).
+    job_id_raw = request.form.get("job_id") or ""
+    back_job_id: UUID | None = None
+    if job_id_raw:
+        try:
+            back_job_id = UUID(job_id_raw)
+        except ValueError:
+            abort(400)
     try:
         api_client.reparse_resume(resume_id)
     except api_client.Conflict as exc:
@@ -2500,7 +2539,84 @@ def resume_reparse(resume_id: UUID) -> Any:
         return _unavailable(exc)
     except api_client.BadRequest as exc:
         abort(exc.status_code)
+    if back_job_id is not None and request.form.get("back") == "candidates":
+        return redirect(_job_page_url(back_job_id))
     return redirect(url_for("resume_detail", resume_id=resume_id))
+
+
+@app.post("/resumes/<uuid:resume_id>/replace")
+def resume_replace(resume_id: UUID) -> Any:
+    """Swap a résumé's file for a new one and re-parse, keeping the record.
+
+    Guarded by the ordinary page-token ``_csrf_gate`` (NOT exempt). Consent is
+    mandatory and checked here before any API call, exactly like the upload
+    route; a missing consent or file re-renders the résumé page with 400."""
+    consent = (request.form.get("consent_acknowledged") or "").strip().lower() == "true"
+    upload = request.files.get("file")
+    local_error: str | None = None
+    if not consent:
+        local_error = "You must confirm the candidate consented to this processing."
+    elif upload is None or not upload.filename:
+        local_error = "Select a résumé file to replace this one with."
+    if local_error is not None or upload is None:
+        return _render_resume_detail_refetched(resume_id, local_error, 400)
+    file_part = (
+        upload.filename or "upload",
+        upload.read(),
+        upload.content_type or "application/octet-stream",
+    )
+    cover_letter_raw = request.form.get("cover_letter_text")
+    cover_letter_text = (
+        cover_letter_raw[:_MAX_COVER_LETTER_CHARS] if cover_letter_raw else None
+    )
+    cover_upload = request.files.get("cover_letter_file")
+    cover_letter_file: tuple[str, bytes, str] | None = None
+    if cover_upload is not None and cover_upload.filename:
+        cover_letter_file = (
+            cover_upload.filename,
+            cover_upload.read(),
+            cover_upload.content_type or "application/octet-stream",
+        )
+    try:
+        api_client.replace_resume(
+            resume_id,
+            file_part,
+            consent_acknowledged=True,
+            cover_letter_text=cover_letter_text,
+            cover_letter_file=cover_letter_file,
+        )
+    except api_client.Conflict as exc:
+        return _render_resume_detail_refetched(
+            resume_id, _format_error(exc.detail), 409
+        )
+    except api_client.NotFound:
+        abort(404)
+    except api_client.BackendUnavailable as exc:
+        return _unavailable(exc)
+    except api_client.BadRequest as exc:
+        if exc.status_code == 403:
+            abort(403)
+        return _render_resume_detail_refetched(
+            resume_id, _format_error(exc.detail), 400
+        )
+    flash("Résumé file replaced; it is being re-parsed.")
+    return redirect(url_for("resume_detail", resume_id=resume_id))
+
+
+def _render_resume_detail_refetched(
+    resume_id: UUID, error: str | None, status_code: int
+) -> Any:
+    """Re-fetch the résumé (blind, unrevealed) and re-render its page with an
+    error; a vanished résumé is a 404, an outage the shared unavailable page."""
+    try:
+        resume = api_client.get_resume(resume_id)
+    except api_client.NotFound:
+        abort(404)
+    except api_client.BackendUnavailable as unavail:
+        return _unavailable(unavail)
+    return _render_resume_detail(
+        resume_id, resume, revealed=False, error=error, status_code=status_code
+    )
 
 
 @app.post("/resumes/<uuid:resume_id>/reveal")

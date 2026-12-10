@@ -106,16 +106,17 @@
   {#
     The résumé side of `job_detail.html`'s JD recovery path (ROADMAP §5): a
     failed or degraded parse used to have no recovery besides deleting the
-    file and starting over. Gated on `resume.status == 'failed'` OR a
-    degraded parse — never on a clean parse (which has nothing to recover)
-    and never on a withdrawn résumé (reinstate it first). The failure reason
+    file and starting over. Gated on a settled parse (`parsed` or `failed`),
+    clean or not (PO reversal 2026-12-07: a clean parse can be re-parsed to
+    pick up a new model or prompt), and never on a withdrawn résumé
+    (reinstate it first) or one still in flight. The failure reason
     is shown for a failed row because "it failed" is not actionable and "the
     circuit breaker was open" is. Deliberately OUTSIDE the identity block
     above for the same reason the withdrawal block below is: recovery is
     orthogonal to blind/reveal posture.
   #}
   {% if is_writer and not resume.withdrawn_at
-        and (resume.status == 'failed' or (parsed and parsed.degraded)) %}
+        and resume.status in ('parsed', 'failed') %}
   <div class="parse-failed">
     {% if resume.status == 'failed' and resume.failure_reason %}
     <p class="muted">Reason: {{ resume.failure_reason }}</p>
@@ -123,6 +124,29 @@
     <form action="{{ url_for('resume_reparse', resume_id=resume.id) }}" method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_page_token }}">
       <button class="btn btn-secondary btn-sm" type="submit">Re-parse résumé</button>
+    </form>
+  </div>
+  {% endif %}
+
+  {#
+    Replace the résumé's FILE and keep the record (PO 2026-12-07): same
+    candidate, roster flags and history; the new file is re-parsed. Same gate
+    as the re-parse card above. The cover letter is kept unless a new one is
+    supplied.
+  #}
+  {% if is_writer and not resume.withdrawn_at
+        and resume.status in ('parsed', 'failed') %}
+  <div class="replace-resume">
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('resume_replace', resume_id=resume.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_page_token }}">
+      <label>New résumé file <input type="file" name="file" required></label>
+      <label><input type="checkbox" name="consent_acknowledged" value="true" required>
+        The candidate consented to this processing.</label>
+      <label>New cover letter file (optional) <input type="file" name="cover_letter_file"></label>
+      <label>Or paste a new cover letter (optional)
+        <textarea name="cover_letter_text" rows="4"></textarea></label>
+      <p class="muted">The existing cover letter is kept unless you supply a new one.</p>
+      <button class="btn btn-secondary btn-sm" type="submit">Replace file</button>
     </form>
   </div>
   {% endif %}
