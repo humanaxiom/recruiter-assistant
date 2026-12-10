@@ -373,3 +373,21 @@ async def test_a_reparse_that_finished_before_the_ranking_is_not_counted(
     await _insert_shortlist_entry(pg_pool, job_id, rid)
 
     assert await _count(pg_pool, job_id) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_first_parse_after_the_ranking_is_not_a_reparse(
+    pg_pool: asyncpg.Pool,
+) -> None:
+    """A row never re-parsed (no stamp) whose ONLY parse finished after the
+    ranking is not "re-parsed since this ranking": the marker is about
+    re-parses, not every late arrival."""
+    job_id = await _insert_job(pg_pool)
+    rid = await _insert_resume(
+        pg_pool, job_id, reparse_requested_at=None, parsed_at=_AFTER
+    )
+    other = await _insert_resume(pg_pool, job_id)
+    await _insert_shortlist_entry(pg_pool, job_id, other)
+
+    assert await _count(pg_pool, job_id) == 0
+    assert rid != other
